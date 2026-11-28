@@ -90,6 +90,7 @@ import charlotteConfig from './configs/charlotte.js'
 import binationalConfig from './configs/binational.js'
 import northshoreConfig from './configs/northshore.js'
 import santaBarbaraConfig from './configs/santaBarbara.js'
+import rockyRunConfig from './configs/rockyRun.js'
 import behindTheRocksConfig from './configs/behindTheRocks.js'
 import gulfCoastConfig from './configs/gulfCoast.js'
 import lasVegasConfig from './configs/lasVegas.js'
@@ -213,6 +214,7 @@ const ALL_CONFIGS = [
   binationalConfig,
   northshoreConfig,
   santaBarbaraConfig,
+  rockyRunConfig,
   behindTheRocksConfig,
   gulfCoastConfig,
   lasVegasConfig,

@@ -116,11 +116,15 @@ export class RaceRosterScraper extends BaseScraper {
     })
     const sold = allMatches.filter(m => rank.has(String(m.resultSubEventId)))
     const nameMatches = this.filterNameMatches(runnerName, sold, m => m.name)
+    // One bib in several sold sub-events (a Rocky Run challenge runner has a
+    // 5K, a 10 Mile and the combined 13.1 row) keeps its row earliest in
+    // eventSearchOrder, not whichever row the search listed first.
     const people = new Map()
     for (const m of nameMatches) {
       const bib = String(m.bib ?? '').trim()
       const key = bib ? `bib ${bib}` : `id ${m.id}`
-      if (!people.has(key)) people.set(key, m)
+      const have = people.get(key)
+      if (!have || rank.get(String(m.resultSubEventId)).i < rank.get(String(have.resultSubEventId)).i) people.set(key, m)
     }
     const found = [...people.values()]
       .map(m => ({ m, ...rank.get(String(m.resultSubEventId)) }))
