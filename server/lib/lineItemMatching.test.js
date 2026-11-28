@@ -76,7 +76,7 @@ function fakePrisma(rows) {
 test('the old row moves onto the new item and keeps its work', async () => {
   const db = fakePrisma([{ id: 'r0', lineItemIndex: 0, status: 'ready', runnerName: 'Arya Davachi', productSize: '8x10', frameType: 'Unframed', arteloOrderData: { orderItems: before } }])
   const out = await reconcileEditedOrder(db, { orderId: '4084', orderItems: after }, { shopifyOrderData: { line_items: lines } })
-  assert.deepEqual(out, { moved: 1, flagged: 0 })
+  assert.deepEqual(out, { moved: 1, flagged: 0, reordered: 0 })
   const r = db.rows[0]
   assert.equal(r.lineItemIndex, 1)
   assert.equal(r.orderNumber, '4084-1')
@@ -94,14 +94,14 @@ test('an edited row never moves onto a free bonus print', async () => {
   const items = [{ orderItemId: '1005', product: { size: 'x8x10', frameColor: 'Unframed' } }, after[1]]
   const db = fakePrisma([{ id: 'r0', lineItemIndex: 0, status: 'ready', productSize: '8x10', frameType: 'Unframed', arteloOrderData: { orderItems: before } }])
   const out = await reconcileEditedOrder(db, { orderId: '4084', orderItems: items }, { shopifyOrderData: { line_items: [lines[0], giftLine, otherPrint] } })
-  assert.deepEqual(out, { moved: 1, flagged: 0 })
+  assert.deepEqual(out, { moved: 1, flagged: 0, reordered: 0 })
   assert.equal(db.rows[0].lineItemIndex, 1)
 })
 
 test('a print removed with nothing in its place is flagged, not deleted', async () => {
   const db = fakePrisma([{ id: 'r0', lineItemIndex: 0, status: 'pending', productSize: '8x10', frameType: 'Unframed', arteloOrderData: { orderItems: before } }])
   const out = await reconcileEditedOrder(db, { orderId: '4084', orderItems: [after[0]] }, { shopifyOrderData: { line_items: lines.slice(0, 2) } })
-  assert.deepEqual(out, { moved: 0, flagged: 1 })
+  assert.deepEqual(out, { moved: 0, flagged: 1, reordered: 0 })
   assert.equal(db.rows[0].status, 'flagged')
 })
 
@@ -111,8 +111,75 @@ test('a replacement that already has its own row is not flagged as removed', asy
     { id: 'r1', lineItemIndex: 1, status: 'missing_year', runnerName: 'Unknown Runner', arteloOrderData: { orderItems: after } },
   ])
   const out = await reconcileEditedOrder(db, { orderId: '4084', orderItems: after }, { shopifyOrderData: { line_items: lines } })
-  assert.deepEqual(out, { moved: 0, flagged: 0 })
+  assert.deepEqual(out, { moved: 0, flagged: 0, reordered: 0 })
   assert.equal(db.rows[0].status, 'ready')
+})
+
+// Order 11908, as Artelo listed it at import and again after the customer
+// changed the ship-to: nothing edited, but Tommy's print (…575899) went from
+// position 4 to 3 and a photo add-on took 4.
+const P = { size: 'x12x18', frameColor: 'BlackPremiumOak' }
+const items11908 = [
+  { orderItemId: '444827', product: { size: 'x8x10', frameColor: 'Unframed' } },
+  { orderItemId: '477595', product: { size: 'x8x10', frameColor: 'Unframed' } },
+  { orderItemId: '510363', product: P }, // Millie
+  { orderItemId: '543131', product: null }, // photo add-on
+  { orderItemId: '575899', product: P }, // Tommy
+  { orderItemId: '608667', product: null }, // photo add-on
+]
+const shuffled11908 = [items11908[0], items11908[1], items11908[2], items11908[4], items11908[5], items11908[3]]
+const lines11908 = items11908.map(i => ({ id: Number(i.orderItemId), current_quantity: 1, product_id: i.product ? 5 : 1 }))
+
+test('a row follows its print when Artelo reorders the items (order 11908)', async () => {
+  const db = fakePrisma([
+    { id: 'millie', lineItemIndex: 2, status: 'ready', runnerName: 'Millie Guadano', arteloOrderData: { orderItems: items11908 } },
+    { id: 'tommy', lineItemIndex: 4, status: 'ready', runnerName: 'Tommy Dalessio', arteloOrderData: { orderItems: items11908 } },
+  ])
+  const out = await reconcileEditedOrder(db, { orderId: '11908', orderItems: shuffled11908 }, { shopifyOrderData: { line_items: lines11908 } })
+  assert.deepEqual(out, { moved: 0, flagged: 0, reordered: 1 })
+  const tommy = db.rows.find(r => r.id === 'tommy')
+  assert.equal(tommy.lineItemIndex, 3)
+  assert.equal(tommy.orderNumber, '11908-3')
+  assert.equal(tommy.runnerName, 'Tommy Dalessio')
+  assert.equal(db.rows.find(r => r.id === 'millie').lineItemIndex, 2)
+  assert.equal(db.comments.length, 0)
+  // The next run finds every row in place and moves nothing.
+  assert.equal((await reconcileEditedOrder(db, { orderId: '11908', orderItems: shuffled11908 }, { shopifyOrderData: { line_items: lines11908 } })).reordered, 0)
+})
+
+test('two rows trading places both move', async () => {
+  const swapped = [items11908[4], items11908[1], items11908[2], items11908[3], items11908[0], items11908[5]]
+  const db = fakePrisma([
+    { id: 'gift', lineItemIndex: 0, status: 'ready', arteloOrderData: { orderItems: items11908 } },
+    { id: 'tommy', lineItemIndex: 4, status: 'ready', arteloOrderData: { orderItems: items11908 } },
+  ])
+  const out = await reconcileEditedOrder(db, { orderId: '11908', orderItems: swapped }, { shopifyOrderData: { line_items: lines11908 } })
+  assert.equal(out.reordered, 2)
+  assert.equal(db.rows.find(r => r.id === 'tommy').lineItemIndex, 0)
+  assert.equal(db.rows.find(r => r.id === 'gift').lineItemIndex, 4)
+})
+
+test('a row never moves onto a position another row holds (a duplicate made before the fix)', async () => {
+  const db = fakePrisma([
+    { id: 'tommy', lineItemIndex: 4, status: 'ready', arteloOrderData: { orderItems: items11908 } },
+    { id: 'copy', lineItemIndex: 3, status: 'ready', arteloOrderData: { orderItems: shuffled11908 } },
+  ])
+  const out = await reconcileEditedOrder(db, { orderId: '11908', orderItems: shuffled11908 }, { shopifyOrderData: { line_items: lines11908 } })
+  assert.equal(out.reordered, 0)
+  assert.equal(db.rows.find(r => r.id === 'tommy').lineItemIndex, 4)
+  assert.equal(db.rows.find(r => r.id === 'copy').lineItemIndex, 3)
+})
+
+test('an item listed twice (quantity 2) keeps a row per copy', async () => {
+  const twice = [{ orderItemId: '9', product: P }, { orderItemId: '9', product: P }]
+  const db = fakePrisma([
+    { id: 'a', lineItemIndex: 0, status: 'ready', arteloOrderData: { orderItems: twice } },
+    { id: 'b', lineItemIndex: 1, status: 'ready', arteloOrderData: { orderItems: twice } },
+  ])
+  const moved = [{ orderItemId: '1', product: null }, ...twice]
+  const out = await reconcileEditedOrder(db, { orderId: '7', orderItems: moved }, { shopifyOrderData: { line_items: [{ id: 1 }, { id: 9, current_quantity: 2 }] } })
+  assert.equal(out.reordered, 1)
+  assert.deepEqual(db.rows.map(r => r.lineItemIndex).sort(), [1, 2])
 })
 
 test('a photo that is only on the add-on lands on the print it names (order 4053)', async () => {

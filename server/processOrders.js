@@ -465,7 +465,7 @@ async function fetchShopifyOrderData(shopifyOrderId) {
  * loop, so the loop then finds each row where it belongs.
  */
 export async function reconcileEditedOrder(prisma, order, shopifyData, log = () => {}) {
-  const out = { moved: 0, flagged: 0 }
+  const out = { moved: 0, flagged: 0, reordered: 0 }
   const items = order.orderItems || []
   const currentIds = new Set(items.map(i => i?.orderItemId).filter(Boolean).map(String))
   if (!currentIds.size) return out
@@ -475,6 +475,7 @@ export async function reconcileEditedOrder(prisma, order, shopifyData, log = () 
     const id = row.arteloOrderData?.orderItems?.[row.lineItemIndex]?.orderItemId
     return id ? String(id) : null
   }
+  out.reordered = await followMovedItems(prisma, order, rows, itemIdOf, log)
   const orphans = rows.filter(r => r.status !== 'completed' && itemIdOf(r) && !currentIds.has(itemIdOf(r)))
   if (!orphans.length) return out
 
@@ -533,6 +534,72 @@ export async function reconcileEditedOrder(prisma, order, shopifyData, log = () 
     }
   }
   return out
+}
+
+/**
+ * Artelo sometimes lists an order's items in a new order with nothing edited
+ * (order 11908, right after the customer changed the ship-to: Tommy's print
+ * went from position 4 to 3, a photo add-on took 4). Rows are keyed by
+ * position, so the import read the moved print as a new one and made a second
+ * row for it; 25 orders had one by Nov 28, 2026.
+ *
+ * Each row goes back to the position its own item (orderItemId) holds now,
+ * size, research and everything else untouched. An item listed more than once
+ * (quantity 2) has a position per copy. A position already held by a row that
+ * is not moving away (a second row made before this fix) is left alone: two
+ * rows for one print are visible, a row moved on top of another is not.
+ * Returns how many rows moved.
+ */
+async function followMovedItems(prisma, order, rows, itemIdOf, log) {
+  const items = order.orderItems || []
+  const open = new Map() // item id -> positions no row on that item holds yet
+  items.forEach((it, t) => {
+    const id = it?.orderItemId ? String(it.orderItemId) : null
+    if (!id) return
+    if (!open.has(id)) open.set(id, [])
+    open.get(id).push(t)
+  })
+  const inPlace = r => itemIdOf(r) && String(items[r.lineItemIndex]?.orderItemId ?? '') === itemIdOf(r)
+  for (const r of rows.filter(inPlace)) {
+    const left = open.get(itemIdOf(r))
+    left.splice(left.indexOf(r.lineItemIndex), 1)
+  }
+  let moves = []
+  for (const r of rows) {
+    const left = open.get(itemIdOf(r))
+    if (inPlace(r) || !left?.length) continue
+    moves.push({ row: r, to: left.shift() })
+  }
+  // Drop a move whose position a staying row holds; that can free nothing
+  // else up, so repeat until no move is dropped.
+  for (;;) {
+    const moving = new Set(moves.map(m => m.row.id))
+    const held = new Set(rows.filter(r => !moving.has(r.id)).map(r => r.lineItemIndex))
+    const kept = moves.filter(m => !held.has(m.to))
+    if (kept.length === moves.length) break
+    for (const m of moves) if (!kept.includes(m)) log(`[processOrders] Order ${order.orderId}: row ${m.row.id}'s item is now at ${m.to}, which another row holds; left for a person`)
+    moves = kept
+  }
+  if (!moves.length) return 0
+
+  // Park every moving row on a negative position first, so two rows trading
+  // places never collide on (parentOrderNumber, lineItemIndex).
+  const ops = [
+    ...moves.map((m, i) => () => prisma.order.update({ where: { id: m.row.id }, data: { lineItemIndex: -1 - i } })),
+    ...moves.map(m => () => prisma.order.update({
+      where: { id: m.row.id },
+      data: { lineItemIndex: m.to, orderNumber: `${order.orderId}-${m.to}`, arteloOrderData: order },
+    })),
+  ]
+  if (prisma.$transaction) await prisma.$transaction(ops.map(op => op()))
+  else for (const op of ops) await op()
+  for (const m of moves) {
+    log(`[processOrders] Order ${order.orderId}: Artelo moved row ${m.row.id}'s item from ${m.row.lineItemIndex} to ${m.to}; the row followed`)
+    m.row.lineItemIndex = m.to
+    m.row.orderNumber = `${order.orderId}-${m.to}`
+    m.row.arteloOrderData = order
+  }
+  return moves.length
 }
 
 /**
