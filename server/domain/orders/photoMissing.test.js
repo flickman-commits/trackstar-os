@@ -25,3 +25,8 @@ test('a photo the customer sends after the race and an Etsy order are left alone
 test('two prints, one add-on, one photo at checkout: the other print is not short', () => {
   assert.equal(paidPhotoMissing(row([print([{ name: '_photo_path', value: 'a.jpg' }]), print(), addon()])), false)
 })
+
+test('12183: a photo added after checkout to another print on the order covers the add-on', () => {
+  assert.equal(paidPhotoMissing(row([print(), print(), addon()]), 1), false)
+  assert.equal(paidPhotoMissing(row([print(), print(), addon({ quantity: 2 })]), 1), true)
+})

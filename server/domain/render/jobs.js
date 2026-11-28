@@ -7,6 +7,8 @@
  * offer "Create Design" at all.
  */
 import prisma from '../../db.js'
+import { paidPhotoMissing } from '../orders/photoPayment.js'
+import { photosOnOrders } from '../orders/photosOnOrder.js'
 import { buildSpec, SPEC_SELECT, SIZES, TRI_TEMPLATE, wrongEventFile } from './spec.js'
 import { isTriathlon } from '../orders/triathlon.js'
 import { availableTemplateKeys, noTimeGaps, onlineWorkers as onlineWorkersList } from './templates.js'
@@ -59,7 +61,9 @@ export async function checkOrder(orderId, ctx = {}) {
   const raceRow = await raceRowFor(order, ctx.raceCache)
   const eventRows = await eventRowsFor(order, raceRow, ctx.raceCache)
   const raceLookup = (name, year) => eventRows.find(r => r.raceName === name && r.year === year) || null
-  const result = buildSpec(order, templates, raceRow, ctx.gaps || await noTimeGaps(), { allowUnpaidPhoto: Boolean(ctx.allowUnpaidPhoto), raceLookup })
+  // Looks short a paid photo on its own: count the photos on its other prints (12183).
+  const photosOnOrder = paidPhotoMissing(order) ? (await photosOnOrders([order.parentOrderNumber])).get(order.parentOrderNumber) || 0 : 0
+  const result = buildSpec(order, templates, raceRow, ctx.gaps || await noTimeGaps(), { allowUnpaidPhoto: Boolean(ctx.allowUnpaidPhoto), raceLookup, photosOnOrder })
   if (!result.ok && !templates.length) result.reasons.unshift('No render worker has checked in for 30 days')
   return { order, ...result }
 }

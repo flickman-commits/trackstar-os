@@ -149,7 +149,7 @@ export const SPEC_SELECT = {
  *                 research record to reach the race through
  * @returns {{ ok: boolean, reasons: string[], spec: object|null }}
  */
-export function buildSpec(order, templates = [], raceRow = null, noTimeGaps = new Set(), { allowUnpaidPhoto = false, raceLookup = () => null } = {}) {
+export function buildSpec(order, templates = [], raceRow = null, noTimeGaps = new Set(), { allowUnpaidPhoto = false, raceLookup = () => null, photosOnOrder = 0 } = {}) {
   const reasons = []
   const raceName = order.raceNameOverride ?? order.raceName
   const raceYear = order.yearOverride ?? order.raceYear
@@ -215,7 +215,7 @@ export function buildSpec(order, templates = [], raceRow = null, noTimeGaps = ne
     if (unpaid.size) reasons.push('Photo add-on is not paid yet')
   }
   // Paid for a photo and none came with the order (9643): never print without it.
-  if (paidPhotoMissing(order)) reasons.push('The customer paid for a photo but none came with the order: get it from them and Add photo, or refund the Photo Add-On')
+  if (paidPhotoMissing(order, photosOnOrder)) reasons.push('The customer paid for a photo but none came with the order: get it from them and Add photo, or refund the Photo Add-On')
 
   if (reasons.length) return { ok: false, reasons, spec: null }
   return {

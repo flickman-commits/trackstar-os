@@ -48,8 +48,14 @@ const PHOTO_PROP = li => (li?.properties || []).some(p => p?.name === '_photo_pa
  * the photos that came with it at checkout. Cleared by attaching the photo
  * (Add photo) or by refunding the add-on in Shopify. A photo the customer
  * chose to send after the race (photoLater) is waited for elsewhere.
+ *
+ * `photosOnOrder` is how many prints on the same Shopify order hold a photo
+ * (photosOnOrder.js). A photo the customer adds from
+ * Manage your order after checkout lands on one print with no line property,
+ * so counting line properties alone read 12183's paid add-on as missing and
+ * blocked the other print, which never had a photo (Nov 2026).
  */
-export function paidPhotoMissing(order) {
+export function paidPhotoMissing(order, photosOnOrder = 0) {
   if (!order || order.photoPath || order.photoLater || order.source !== 'shopify') return false
   const data = order.shopifyOrderData
   const paid = paidPhotoAddons(data)
@@ -57,5 +63,5 @@ export function paidPhotoMissing(order) {
   const items = Array.isArray(data?.line_items) ? data.line_items : []
   const withPhoto = items.filter(li => !isPhotoAddonLineItem(li) && !isRemovedLineItem(li) && PHOTO_PROP(li))
     .reduce((n, li) => n + Number(li.current_quantity ?? li.quantity ?? 1), 0)
-  return paid > withPhoto
+  return paid > Math.max(withPhoto, photosOnOrder)
 }

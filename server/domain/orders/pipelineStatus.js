@@ -8,6 +8,7 @@ import prisma from '../../db.js'
 import { pipelineFor } from './pipeline.js'
 import { waitingOnCustomers, bouncedCustomers } from '../support/compose.js'
 import { unpaidPhotoRows, paidPhotoMissing } from './photoPayment.js'
+import { photosOnOrders } from './photosOnOrder.js'
 import { noTimeGaps, onlineWorkers } from '../render/templates.js'
 import { getCanonicalRaceName, hasScraperForRace } from '../../scrapers/index.js'
 import { ensureOverridesLoaded } from '../../scrapers/scraperOverrides.js'
@@ -81,10 +82,9 @@ export async function pipelinesFor(ids) {
   const missing = new Set()
   if (noPhoto.length) {
     const pay = await prisma.$queryRaw`SELECT id, "shopifyOrderData"::jsonb->'financial_status' AS fs, "shopifyOrderData"::jsonb->'line_items' AS li FROM "Order" WHERE id = ANY(${noPhoto})`
-    for (const r of pay) {
-      const o = orders.find(x => x.id === r.id)
-      if (paidPhotoMissing({ ...o, shopifyOrderData: { financial_status: r.fs, line_items: r.li } })) missing.add(r.id)
-    }
+    const short = pay.map(r => ({ o: orders.find(x => x.id === r.id), data: { financial_status: r.fs, line_items: r.li } })).filter(x => paidPhotoMissing({ ...x.o, shopifyOrderData: x.data }))
+    const photos = await photosOnOrders(short.map(x => x.o.parentOrderNumber))
+    for (const x of short) if (paidPhotoMissing({ ...x.o, shopifyOrderData: x.data }, photos.get(x.o.parentOrderNumber) || 0)) missing.add(x.o.id)
   }
 
   // Support conversations waiting on these customers' replies.

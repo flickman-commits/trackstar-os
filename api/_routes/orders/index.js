@@ -11,6 +11,7 @@ import { getOrderTotalUsd, isBigSpender, BIG_SPENDER_THRESHOLD_USD } from '../..
 import { getProductInfo, loadProductCatalog } from '../../../server/lib/productCatalog.js'
 import { isRushAddonLineItem, isRemovedLineItem } from '../../../server/lib/lineItemMatching.js'
 import { unpaidPhotoRows, paidPhotoMissing } from '../../../server/domain/orders/photoPayment.js'
+import { photosOnOrders } from '../../../server/domain/orders/photosOnOrder.js'
 import { shopifyAdminUrl, arteloOrderUrl, etsyOrderUrl, photoLaterUrl } from '../../../server/lib/links.js'
 import { photoLaterDeadline } from '../../../server/domain/orders/photoLaterState.js'
 import { getEtsyListingImageUrl } from '../../../server/lib/etsyImageCache.js'
@@ -529,7 +530,9 @@ export default async function handler(req, res) {
     }
     for (const o of transformedOrders) o.photoUnpaid = unpaid.has(o.id)
     // The reverse: paid for a photo, and none came with the order (9643).
-    const missing = new Set(orders.filter(paidPhotoMissing).map(o => o.id))
+    const short = orders.filter(o => paidPhotoMissing(o))
+    const photos = await photosOnOrders(short.map(o => o.parentOrderNumber))
+    const missing = new Set(short.filter(o => paidPhotoMissing(o, photos.get(o.parentOrderNumber) || 0)).map(o => o.id))
     for (const o of transformedOrders) o.photoMissing = missing.has(o.id)
 
     // Waiting on a customer's reply to something we asked (Support, "waiting").
