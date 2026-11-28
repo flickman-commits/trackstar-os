@@ -10,7 +10,7 @@
  *   - the 13.1 "Italian Stallion Challenge": the 5K and the 10 Mile run back
  *     to back, scored as one combined time. Sold and printed as the Half
  *     Marathon (the design says "Half Marathon" with an Italian Stallion
- *     Challenge badge). It is the main event, so its file is "Rocky Run".
+ *     Challenge badge): "Rocky Run / Half Marathon".
  *   - the 10 Mile ("Rocky Run / 10 Miler")
  *   - the 5K ("Rocky Run / 5K")
  * Mount Drago (a timed hill segment inside the 10 mile course) is not sold.
@@ -64,6 +64,8 @@ export default {
     return new Date(Date.UTC(year, 10, firstSat + 7, 12))
   },
   eventTypes: ['Half Marathon', '10 Mile', '5K'],
+  // No main design: every distance's file is "Rocky Run / <distance>" (isMainEvent).
+  everyEventOwnFile: true,
   eventSearchOrder: ['halfMarathon', 'tenMile', 'fiveK'],
   eventLabels: {
     halfMarathon: 'Half Marathon',
