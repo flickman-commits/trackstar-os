@@ -120,7 +120,8 @@ scenario-6-general-product-questions-qa, scenario-4-my-race-isnt-available, scen
 3. Not sent yet: give the date. It's 2 weeks from the order date.
 4. Want a change? Add comment on the order so the designer sees it.
 - Past the due date? Apologize, then Slack Matt and the designer.
-- Need it by a date? Ask Matt before you promise a rush.
+- Designs sooner? Design rush is $50, options in 4 days. Not $40 expedited shipping, which only speeds delivery.
+- Rush Order: Yes but no rush line, before Nov 29? Checkout dropped the fee. Still rush, never charge them.
 ### Reply: Not ready yet
 Hey [First name],
 
