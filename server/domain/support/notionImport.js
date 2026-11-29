@@ -97,7 +97,7 @@ export const CURRENT_POLICIES = {
 - **Delivery:** 10 to 12 days from the order date (since Nov 5, 2026). Don't promise 7 to 10.
 - **Christmas:** the delivery cutoff we tell customers is Dec 13, 2026. Check the site banner before quoting it.
 - **Shipping cost:** free on US orders over $100; $7 under $100. International is calculated at checkout.
-- **Expedite:** $40 for next-day air. Still in the queue: about 12 hours to decide. Already printing: about an hour. Label already printed: check with Matt.
+- **Expedited shipping:** $40 for next-day air (UPS Next Day Air Saver). It only speeds up delivery, not the design. Still in the queue: about 12 hours to decide. Already printing: about an hour. Label already printed: check with Matt. Artelo calls this "Rush" in Modify order; that is shipping, not the custom design rush.
 
 ### Changing an order
 - Every order waits **48 hours** before production. Expedited orders skip the wait.
@@ -107,7 +107,8 @@ export const CURRENT_POLICIES = {
 ### Prices and products
 - Sizes: 8x10, 12x18 (best seller), 16x24, 24x36.
 - Standard prints start at **$60** (8x10 unframed).
-- **Custom:** our normal prices ($60 to $190) plus a $150 design fee, so from $210. Design options (3 to 5) arrive within **2 weeks** of the order date.
+- **Custom:** the print price plus a custom design fee. The design fee changes with how busy our custom queue is, so never quote it from memory: check what the live site is charging right now at trackstar.art/products/custom. Design options (3 to 5) arrive within **2 weeks** of the order date, or **4 days** with the design rush.
+- **Custom design rush:** **$50**, ticked at checkout ("Skip the line" in the custom order form). Design options in **4 days** instead of 2 weeks. It is not expedited shipping: a customer can buy either one or both.
 - **No new race designs until 2027:** a race we don't carry is a custom order.
 
 ### Make-goods and limits

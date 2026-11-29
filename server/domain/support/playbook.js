@@ -41,7 +41,7 @@ Trackstar sells personalized race prints: an illustrated course map with the run
 ## Product facts
 - Every print is personalized and made to order; no inventory. Printed and framed in Kentucky, USA, shipped straight to the customer.
 - Sizes: 8x10, 12x18 (best seller), 16x24, 24x36. Frames: unframed, Natural Oak, Black Oak.
-- Standard race prints start at $60 (8x10 unframed). For custom print pricing, check Shopify; never quote it from memory.
+- Standard race prints start at $60 (8x10 unframed). Custom prints are the print price plus a custom design fee. The design fee changes with how busy our custom queue is, so never quote it from memory: check what the live site is charging right now at trackstar.art/products/custom.
 - Buy 2, get the second 30% off, applied automatically at checkout.
 - Pre-race orders are held until official results post (race day or the next day), then made and shipped.
 - Past-year races: add the year after the name in the Personalization field ("Mark Heckman 2023").
