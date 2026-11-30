@@ -411,6 +411,10 @@ export class MyChipTimeScraper extends BaseScraper {
     const mainTable = $('table#myTable')
     const tableEl = mainTable.length ? mainTable : $('table').first()
     const paceIdx = this._headerIndex($, tableEl, 'totalpace')
+    // By header where the page has one: a year with a "Finisher Certificate"
+    // column (Dallas 2023) shifts everything after the name by one.
+    const col = (name, fallback) => { const i = this._headerIndex($, tableEl, name); return i >= 0 ? i : fallback }
+    const at = { city: col('city', 7), state: col('state', 8), division: col('division', 11), classPosition: col('classposition', 12), overallPlace: col('overallplace', 13), genPlace: col('genplace', 16) }
 
     tableEl.find('tr').each((_, row) => {
       const cells = $(row).find('td')
@@ -426,12 +430,12 @@ export class MyChipTimeScraper extends BaseScraper {
         firstName:     $(cells[3]).text().trim(),
         lastName:      $(cells[4]).text().trim(),
         fullName:      `${$(cells[3]).text().trim()} ${$(cells[4]).text().trim()}`,
-        city:          $(cells[7]).text().trim(),
-        state:         $(cells[8]).text().trim(),
-        division:      $(cells[11]).text().trim(),
-        classPosition: $(cells[12]).text().trim(),
-        overallPlace:  $(cells[13]).text().trim(),
-        genPlace:      $(cells[16])?.text()?.trim() || '',
+        city:          $(cells[at.city]).text().trim(),
+        state:         $(cells[at.state]).text().trim(),
+        division:      $(cells[at.division]).text().trim(),
+        classPosition: $(cells[at.classPosition]).text().trim(),
+        overallPlace:  $(cells[at.overallPlace]).text().trim(),
+        genPlace:      $(cells[at.genPlace])?.text()?.trim() || '',
         pace:          paceIdx >= 0 ? $(cells[paceIdx]).text().trim() : '',
       })
     })

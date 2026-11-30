@@ -362,6 +362,31 @@ export const CHIP_TIME_FIXTURES = [
     expectedBib: '16943',
     notes: 'Dallas 2025 HALF (eID 16991) - verifies pace is computed against 13.1, not 26.2 (26.2 would give ~5:03/mi). Gun 2:47:21 vs chip 2:12:20, a 35-minute gap, so this is the strongest gun-time catch we have. NEGATIVE SPLIT: 11:17 → 10:50 → 10:28 → 10:26 per-segment against a 10:06/M overall. Page prints 10:06/M.',
   },
+  // Dallas 50K ultra (Nov 2026). Same MyChipTime layout as the full and
+  // half; Total Pace is the overall pace over 31.07 mi.
+  {
+    platform: 'mychiptime',
+    race: 'Dallas Marathon',
+    year: 2025,
+    runner: 'Sergio Garcia',
+    expectedChipTime: '6:18:33',
+    expectedChipPace: '12:11',
+    expectedBib: '30197',
+    lookup: 'bib',
+    notes: 'Dallas 2025 50K ULTRA (eID 16995). Gun 6:22:31 vs chip 6:18:33. POSITIVE SPLIT: 8:08/M at 5K, 8:47/M at the half, 11:28/M at 38K, 12:11/M overall, so a split pace or a 26.2-mile pace (14:27) fails. 22713s / 31.07 = 731.0s = 12:11. Page prints 12:11/M. Bib lookup: Garcia is a common name across three distances.',
+    officialPage: { url: 'https://www.mychiptime.com/searchResultGen.php?eID=16995&fname=&lname=Garcia', shows: '06:18:33', readOn: '2026-11-30' },
+  },
+  {
+    platform: 'mychiptime',
+    race: 'Dallas Marathon',
+    year: 2022,
+    runner: 'Raul Galvan',
+    expectedChipTime: '4:10:32',
+    expectedChipPace: '8:04',
+    expectedBib: '20165',
+    notes: 'Dallas 2022 50K ULTRA (eID 14800), the oldest wired year. Gun 4:11:45 vs chip 4:10:32. Faded: 7:44/M at 5K and 7:48/M at 38K against 8:04/M overall. 15032s / 31.07 = 483.8s = 8:04. Page prints 8:04/M.',
+    officialPage: { url: 'https://www.mychiptime.com/searchResultGen.php?eID=14800&fname=&lname=Galvan', shows: '04:10:32', readOn: '2026-11-30' },
+  },
   // Philadelphia 2025, one per distance (the weekend's three are searched
   // together). philadelphiamarathon.com links these MyChipTime events as
   // "View 2025 Results". MyChipTime prints whole seconds (no tenths), and its
