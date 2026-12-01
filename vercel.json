@@ -48,7 +48,7 @@
     },
     {
       "path": "/api/cron/custom-statements",
-      "schedule": "0 * 28-31 * *"
+      "schedule": "0 14,15,16 28-31 * *"
     },
     {
       "path": "/api/cron/bulk-runs",

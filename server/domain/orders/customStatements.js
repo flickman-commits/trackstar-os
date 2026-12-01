@@ -16,9 +16,13 @@ const TZ = 'America/New_York'
 const usd = cents => `$${(cents / 100).toLocaleString('en-US', { minimumFractionDigits: cents % 100 ? 2 : 0, maximumFractionDigits: 2 })}`
 const etParts = d => Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(d).map(p => [p.type, p.value]))
 
-/** 10am Eastern (the cron runs hourly on the 28th-31st; UTC moves with daylight saving). */
-export function isTenAmEastern(now = new Date()) {
-  return Number(new Intl.DateTimeFormat('en-US', { timeZone: TZ, hour: 'numeric', hourCycle: 'h23' }).format(now)) === 10
+/**
+ * 10am Eastern or later. The cron runs at 14, 15 and 16 UTC on the 28th-31st
+ * (10am is 14 UTC in summer, 15 in winter), so a run Vercel skips is made up
+ * the next hour; the sent stamp keeps it to one statement.
+ */
+export function isTenAmOrLaterEastern(now = new Date()) {
+  return Number(new Intl.DateTimeFormat('en-US', { timeZone: TZ, hour: 'numeric', hourCycle: 'h23' }).format(now)) >= 10
 }
 
 /** True on the last calendar day of the month, Eastern. */
@@ -55,7 +59,7 @@ export async function sendCustomStatements({ now = new Date(), force = false } =
   const p = etParts(now)
   const month = `${p.year}-${p.month}`
   if (!force && !isLastDayOfMonth(now)) return { month, sent: [], missingWebhook: [], skipped: 'not the last day of the month' }
-  if (!force && !isTenAmEastern(now)) return { month, sent: [], missingWebhook: [], skipped: 'not 10am Eastern yet' }
+  if (!force && !isTenAmOrLaterEastern(now)) return { month, sent: [], missingWebhook: [], skipped: 'not 10am Eastern yet' }
   const key = `custom_statements_sent:${month}`
   if (!force && await prisma.systemConfig.findUnique({ where: { key } })) return { month, sent: [], missingWebhook: [], skipped: 'already sent' }
 

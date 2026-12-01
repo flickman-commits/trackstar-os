@@ -1,7 +1,7 @@
 /**
- * GET /api/cron/custom-statements - hourly on the 28th to the 31st; at 10am
- * Eastern on the last day of the month each designer gets their custom statement in a
- * Slack DM (server/domain/orders/customStatements.js). Cron only.
+ * GET /api/cron/custom-statements - 14, 15 and 16 UTC on the 28th to the
+ * 31st; from 10am Eastern on the last day of the month each designer gets
+ * their custom statement in a Slack DM, once (server/domain/orders/customStatements.js). Cron only.
  */
 import { isCronRequest } from '../../_lib/auth.js'
 import { sendCustomStatements } from '../../../server/domain/orders/customStatements.js'
