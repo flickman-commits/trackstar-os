@@ -10,6 +10,8 @@ import { conversationsForOrder } from '../../../domain/support/compose.js'
 import { storeDraft } from '../../../domain/support/draft.js'
 import { findOrdersByNumber, displayNumber } from './orders.js'
 import { triagePending } from '../../../domain/support/triage.js'
+import { getPlaybook, savePlaybook, playbookVersions } from '../../../domain/support/playbook.js'
+import { checkChanges, heldProposal, MUST_KEEP } from '../../../domain/support/playbookReview.js'
 
 export const supportTools = [
   {
@@ -76,6 +78,49 @@ export const supportTools = [
         dryRun, read: out.read, failed: out.failed, left: out.left, starred: dryRun ? 0 : out.starred, costUsd: out.cost,
         urgent: out.urgent.slice(0, 60).map(u => ({ threadId: u.id, who: u.who, subject: u.subject.slice(0, 120), category: u.category, reason: u.reason, alreadyStarred: u.alreadyStarred })),
       }
+    },
+  },
+  {
+    name: 'support_playbook',
+    title: 'Support playbook',
+    description: 'The live support playbook Claude\'s drafts follow (Support > Settings > Drafting playbook), the changes from the weekly review still waiting for an admin to approve, and the last saved versions. Read it before edit_support_playbook.',
+    scope: 'read',
+    cap: 'support',
+    adminOnly: true,
+    readOnly: true,
+    input: {},
+    async handler() {
+      const [{ text, edited, updatedAt }, held, versions] = await Promise.all([getPlaybook(), heldProposal(), playbookVersions({ limit: 8 })])
+      return {
+        text, edited, updatedAt,
+        waitingForApproval: held ? held.changes.filter(c => c.status === 'pending').map(c => ({ id: c.id, what: c.what, why: c.why, warnings: c.warnings })) : [],
+        reviewOf: held?.at || null,
+        versions: versions.map(v => ({ source: v.source, summary: v.summary ? v.summary.slice(0, 300) : null, at: v.createdAt })),
+      }
+    },
+  },
+  {
+    name: 'edit_support_playbook',
+    title: 'Edit the support playbook',
+    description: 'Apply one policy change to the live support playbook, as a new version that can be restored from Support > Settings > Drafting playbook > History. For policy an admin stated (a call, a decision), not guesses. Each edit\'s "old" is text copied exactly from support_playbook, whole lines, appearing once; "new" replaces it. To add a line, quote the line it goes after as "old" and repeat it at the start of "new". No em dashes; never remove a section.',
+    scope: 'write',
+    cap: 'support',
+    adminOnly: true,
+    readOnly: false,
+    input: {
+      what: z.string().trim().min(5).max(300).describe('The change, one line.'),
+      why: z.string().trim().min(5).max(300).describe('Where the policy came from, e.g. "Matt on the Dec 1 support call".'),
+      edits: z.array(z.object({ old: z.string().min(1).max(8000), new: z.string().max(8000) })).min(1).max(8),
+    },
+    async handler({ what, why, edits }, { principal }) {
+      const { text } = await getPlaybook()
+      const { changes, playbook: next } = checkChanges(text, [{ what, why, edits }])
+      if (!changes.length) throw new ToolError('That change does not fit the live playbook: every "old" must be copied exactly from it and appear once. Read support_playbook again.')
+      const missing = MUST_KEEP.filter(h => text.includes(h) && !next.includes(h))
+      if (missing.length) throw new ToolError(`That would remove ${missing.join(', ')}.`)
+      const by = `${principal.user?.firstName || ''} ${principal.user?.lastName || ''}`.trim() || principal.name
+      await savePlaybook(next, { source: 'edit', summary: `${what} (${why}). Added through Claude for ${by}.`, actor: principal.user })
+      return { summary: `Support playbook: ${what}`, applied: true, warnings: changes[0].warnings, undo: 'Support > Settings > Drafting playbook > History > Restore.' }
     },
   },
 ]

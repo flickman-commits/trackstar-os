@@ -59,7 +59,7 @@ const MAILBOX = 'fast@trackstar.art'
 const MIN_REPLIES = 15
 const MAX_CASES = 120
 const MODEL = 'claude-opus-5-5'
-const MUST_KEEP = ['## Voice', '## Product facts', '## Escalate', '## Situations', '## Lessons from the team']
+export const MUST_KEEP = ['## Voice', '## Product facts', '## Escalate', '## Situations', '## Lessons from the team']
 
 const clip = (s, n) => {
   const t = String(s || '').replace(/\n{3,}/g, '\n\n').trim()

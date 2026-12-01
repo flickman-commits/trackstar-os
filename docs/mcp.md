@@ -93,6 +93,10 @@ written):
   the server.
 - Support: `triage_support` (write, the `support` capability) stars the urgent
   open conversations.
+- Support playbook (admins only, the `support` capability): `support_playbook`
+  (read) returns the live playbook Claude's drafts follow and the weekly review's
+  changes waiting for approval; `edit_support_playbook` (write) applies one stated
+  policy change, saved as a version that Settings can restore.
 - Finance: `finance_overview`, `payouts_owed` and `payouts_status` (Wise payments, read only; no tool sends money) (read, admins only);
   `timesheet_week` (read), `timesheet_log` and `timesheet_submit` (write), all
   with the `hours` capability, for the key holder's own hours;
