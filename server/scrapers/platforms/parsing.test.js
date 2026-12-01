@@ -104,3 +104,27 @@ test('MTEC keeps only search rows for the race being searched', async () => {
   assert.equal(result.eventType, 'Half Marathon')
   assert.equal(result.officialTime, '1:59:30')
 })
+
+// Philadelphia 2026: the site matches the surname exactly, so an order typed
+// on a phone (O’Brien, curly) found nobody listed as O'Brien (straight).
+test('MyChipTime tries the other apostrophe when the surname as typed finds nobody', async () => {
+  const s = new MyChipTimeScraper(2026, { raceName: 'Philadelphia Marathon', parseMode: 'simple', eventIds: { 2026: { marathon: '1' } }, eventSearchOrder: ['marathon'], distances: { marathon: 26.2 } })
+  s.retryDelayMs = 0
+  const row = detailRow.replace('<td>Diane</td><td>Alexander</td>', "<td>Kai</td><td>O'Brien</td>")
+  const sent = []
+  const realFetch = globalThis.fetch
+  globalThis.fetch = async url => {
+    const lname = new URL(url).searchParams.get('lname')
+    sent.push(lname)
+    return new Response(lname === "O'Brien" ? `1 results returned ${row}` : '0 results returned', { status: 200 })
+  }
+  try {
+    const log = console.log
+    console.log = () => {}
+    let r
+    try { r = await s.searchRunner('Kai O’Brien') } finally { console.log = log }
+    assert.deepEqual(sent, ['O’Brien', 'O’Brien', "O'Brien"])
+    assert.equal(r.found, true)
+    assert.equal(r.bibNumber, '8400')
+  } finally { globalThis.fetch = realFetch }
+})

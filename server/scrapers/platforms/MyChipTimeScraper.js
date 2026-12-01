@@ -249,7 +249,7 @@ export class MyChipTimeScraper extends BaseScraper {
   /**
    * Search a specific event ID on MyChipTime
    */
-  async _searchEvent(runnerName, eventId, eventLabel) {
+  async _searchEvent(runnerName, eventId, eventLabel, surnameOverride = null) {
     try {
       const nameParts = runnerName.trim().split(/\s+/)
       const firstName = nameParts.length > 1 ? nameParts[0] : ''
@@ -263,7 +263,7 @@ export class MyChipTimeScraper extends BaseScraper {
       const surnameWords = nameParts.slice(nameParts.length > 1 ? 1 : 0)
         .map(w => w.replace(/[.,]/g, ''))
         .filter(w => w && !/^(jr|sr|ii|iii|iv|v)$/i.test(w) && w.length > 1)
-      const surnameQuery = surnameWords.length ? surnameWords[surnameWords.length - 1] : lastName
+      const surnameQuery = surnameOverride || (surnameWords.length ? surnameWords[surnameWords.length - 1] : lastName)
 
       const parseMode = this.config.parseMode || 'columns'
 
@@ -325,6 +325,18 @@ export class MyChipTimeScraper extends BaseScraper {
         // A real search page says how many it found ("0 results returned").
         // A page without that line is the site refusing or failing us.
         if (!/results returned/i.test(html)) return this.upstreamErrorResult('MyChipTime sent a page with no results on it')
+        // The site matches the surname character for character, and the
+        // apostrophe a customer types depends on their keyboard: Philadelphia
+        // 2026 lists "Kai O'Brien" and "Wylie Dell'Olio", and the orders said
+        // O’Brien and Dell’Olio (a phone's curly one), so both came back
+        // "not found". The other forms are tried before giving up.
+        if (!surnameOverride && /['’‘ʼ`]/.test(surnameQuery)) {
+          const forms = ["'", '’', ''].map(a => surnameQuery.replace(/['’‘ʼ`]/g, a))
+          for (const form of forms.filter((f, i) => f !== surnameQuery && forms.indexOf(f) === i)) {
+            const r = await this._searchEvent(runnerName, eventId, eventLabel, form)
+            if (r?.found || r?.ambiguous || r?.possibleMatches?.length || r?.researchStatus === 'upstream_error') return r
+          }
+        }
         return this._notFound()
       }
 
