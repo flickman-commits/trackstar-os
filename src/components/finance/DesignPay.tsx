@@ -74,7 +74,8 @@ export default function DesignPay({ month, label, lines, today, payday, onChange
       {paying && (() => {
         const unpaid = paying.lines.filter(l => !l.paid)
         return (
-          <PayModal name={paying.name} sub={label} method={paying.method} cents={total(unpaid)}
+          <PayModal userId={paying.userId} wiseTarget={{ kind: 'month', month }} onSent={() => { setPaying(null); onChanged() }}
+            name={paying.name} sub={label} method={paying.method} cents={total(unpaid)}
             description={`For ${label}: ${what(unpaid)}.${month === today.slice(0, 7) ? ' Customs and the fee count through today; this amount is what is recorded.' : ''}`}
             onClose={() => setPaying(null)}
             onPay={async (method, ref) => { await financeApi.payoutAction({ action: 'pay_designer', userId: paying.userId, month, method, paidRef: ref }); setPaying(null); onChanged() }} />

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
 import { Check, Copy, ExternalLink, Loader2, Send, Undo2 } from 'lucide-react'
@@ -7,7 +7,8 @@ import { btnPrimary, btnGhost, fieldLabel, modalCancel, modalChip, modalInput, m
 import { financeApi, usd, dayLabel } from '@/lib/financeApi'
 import type { MonthLine, PayoutMethod } from '@/types/finance'
 import { StatusChip, num } from './bits'
-import { WiseActions, WiseChip, WiseSendButton } from './WisePay'
+import { WiseActions, WiseChip, WiseSendButton, WiseSendModal } from './WisePay'
+import { useCached } from '@/lib/cached'
 
 /**
  * Hours on Finance > Payouts, by two-week pay period (Monday to Sunday, paid
@@ -107,7 +108,8 @@ export default function PayPeriods({ lines, today, busy, onApprove, onUndo, onCh
       {paying && (() => {
         const weeks = paying.person.weeks.filter(w => !w.paid)
         return (
-          <PayModal name={paying.person.name} sub={`${dayLabel(paying.period.start)} to ${dayLabel(paying.period.end)}`} method={paying.person.method}
+          <PayModal userId={paying.person.userId} wiseTarget={{ kind: 'period', periodStart: paying.period.start }} onSent={() => { setPaying(null); onChanged() }}
+            name={paying.person.name} sub={`${dayLabel(paying.period.start)} to ${dayLabel(paying.period.end)}`} method={paying.person.method}
             cents={weeks.reduce((n, w) => n + (w.amountCents || 0), 0)}
             description={`For ${weeks.map(w => `${hm(w.minutes)} the week of ${dayLabel(w.weekStart || '')}`).join(' and ')}.`}
             onClose={() => setPaying(null)}
@@ -122,11 +124,20 @@ export default function PayPeriods({ lines, today, busy, onApprove, onUndo, onCh
  * Record a payment made in Wise or Payoneer: pick how, an optional
  * reference, Mark paid. The person's last way of paying comes preselected.
  */
-export function PayModal({ name, sub, cents, description, method: initial, onClose, onPay }: {
+export function PayModal({ name, sub, cents, description, method: initial, userId, wiseTarget, onSent, onClose, onPay }: {
   name: string; sub: string; cents: number; description: string; method: PayoutMethod | null
+  /** Who is being paid and for what, so a person linked to Wise (Payouts > Rates) can be paid from here with them already the recipient. */
+  userId?: string; wiseTarget?: { kind: 'period'; periodStart: string } | { kind: 'month'; month: string }; onSent?: () => void
   onClose: () => void; onPay: (method: PayoutMethod, ref: string) => Promise<void>
 }) {
+  const { data: linked } = useCached(['finance', 'wise-payees'], () => financeApi.wisePayees(), { staleMs: 5 * 60_000, enabled: Boolean(userId && wiseTarget) })
+  const payee = userId ? linked?.payees.find(p => p.userId === userId && p.recipientId) || null : null
+  const [sending, setSending] = useState(false)
+  // Sent through Wise: the result stays up until it is closed, then this modal goes too and the page reloads.
+  const sent = useRef(false)
   const [method, setMethod] = useState<PayoutMethod | null>(initial)
+  // Linked to Wise and never paid another way: Wise comes preselected.
+  useEffect(() => { if (payee && !initial) setMethod(m => m ?? 'wise') }, [payee, initial])
   const [ref, setRef] = useState('')
   const [busy, setBusy] = useState(false)
   const [copied, setCopied] = useState(false)
@@ -142,7 +153,7 @@ export function PayModal({ name, sub, cents, description, method: initial, onClo
   return (
     <ActionModal icon={Send} title={`Pay ${name}`} sub={sub} onClose={onClose} busy={busy} size="sm"
       description={description}
-      hint="Send it in Wise or Payoneer, then mark it paid here."
+      hint={payee && method === 'wise' ? `Pay through Wise sends it to ${payee.recipientName || name} and marks it paid. Or send it yourself, then mark it paid here.` : 'Send it in Wise or Payoneer, then mark it paid here.'}
       footer={<><button onClick={onClose} className={modalCancel}>Cancel</button><button onClick={pay} disabled={busy || !method} className={modalPrimary}>{busy && <Loader2 className="w-4 h-4 animate-spin" />}Mark {usd(cents)} paid</button></>}>
       <div>
         <span className={fieldLabel}>Amount</span>
@@ -159,7 +170,14 @@ export function PayModal({ name, sub, cents, description, method: initial, onClo
           {METHODS.map(x => <button key={x.key} onClick={() => setMethod(x.key)} className={modalChip(method === x.key)}>{x.label}</button>)}
           {m?.url && <a href={m.url} target="_blank" rel="noopener noreferrer" className="ml-1 inline-flex items-center gap-1 text-xs text-blue-600 hover:underline">Open {m.label} <ExternalLink className="w-3 h-3" /></a>}
         </div>
+        {method === 'wise' && payee && wiseTarget && (
+          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border-gray px-3.5 py-2.5">
+            <span className="text-xs text-off-black/65">Linked in Wise: <b className="font-semibold text-off-black">{payee.recipientName || name}</b>{payee.currency ? ` · ${payee.currency}` : ''}</span>
+            <button onClick={() => setSending(true)} className={`${btnPrimary} py-1`}><Send className="w-3.5 h-3.5" /> Pay {name.split(' ')[0]} through Wise</button>
+          </div>
+        )}
       </div>
+      {sending && wiseTarget && userId && <WiseSendModal target={wiseTarget} only={userId} title={`${name}, ${sub}`} onClose={() => { setSending(false); if (sent.current) onSent?.() }} onSent={() => { sent.current = true }} />}
       <label className="block">
         <span className={fieldLabel}>Reference</span>
         <input value={ref} onChange={e => setRef(e.target.value)} placeholder={method === 'payoneer' ? 'Invoice number (optional)' : 'Transfer number (optional)'} className={modalInput} />

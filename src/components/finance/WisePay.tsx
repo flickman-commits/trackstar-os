@@ -22,7 +22,8 @@ const money = (minor: number | null | undefined, currency: string | null) => {
 type Target = { kind: 'period'; periodStart: string } | { kind: 'month'; month: string }
 
 /** Review who gets paid, with live quotes and the balance, then Send. */
-export function WiseSendModal({ target, title, onClose, onSent }: { target: Target; title: string; onClose: () => void; onSent: () => void }) {
+/** `only`: one person's payment (opened from their Pay button), so the list is just them, already picked. */
+export function WiseSendModal({ target, title, only, onClose, onSent }: { target: Target; title: string; only?: string; onClose: () => void; onSent: () => void }) {
   const [data, setData] = useState<WisePreview | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [picked, setPicked] = useState<Set<string>>(new Set())
@@ -32,11 +33,13 @@ export function WiseSendModal({ target, title, onClose, onSent }: { target: Targ
   const load = useCallback(async () => {
     setError(null); setData(null)
     try {
-      const d = await financeApi.wisePreview(target)
+      const all = await financeApi.wisePreview(target)
+      const d = only ? { ...all, people: all.people.filter(p => p.userId === only) } : all
       setData(d)
       setPicked(new Set(d.people.filter(p => !p.blockers.length).map(p => p.userId)))
     } catch (e) { setError((e as Error).message) }
-  }, [target])
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the target's parts, not the object a parent makes anew each render
+  }, [target.kind, target.kind === 'period' ? target.periodStart : target.month, only])
   useEffect(() => { load() }, [load])
 
   const chosen = data?.people.filter(p => picked.has(p.userId) && !p.blockers.length) || []
