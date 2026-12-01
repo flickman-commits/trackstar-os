@@ -502,10 +502,14 @@ export function hasScraperForRace(raceName) {
  * Order research is fine on the same platform: a handful of lookups a day, off
  * a different code path, nowhere near the limit.
  *
- * runsignup is here for the original reason, speed: it still needs a second
- * browser launch to get a time, which does not fit the endpoint's 9s budget.
+ * runsignup was here for speed: getting a time once took a second browser
+ * launch. It no longer does. The REST API, or the public results page read
+ * as JSON when the API is off, gives chip time and pace in under a second
+ * (Richmond 2026: three requests, 0.3s). The storefront calls it with
+ * noBrowser, so its browser fallback never runs for a shopper
+ * (Matt, 2026-12-01: Richmond searches skipped straight to manual entry).
  */
-const PUPPETEER_PLATFORMS = new Set(['runsignup', 'multisport-australia'])
+const PUPPETEER_PLATFORMS = new Set(['multisport-australia'])
 
 /** Every platform that drives a browser, fast enough for public use or not. */
 const BROWSER_PLATFORMS = new Set(['runsignup', 'multisport-australia'])

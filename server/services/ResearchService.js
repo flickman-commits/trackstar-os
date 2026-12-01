@@ -748,14 +748,17 @@ export class ResearchService {
    *   possibleMatches, bibNumber, officialTime, officialPace, eventType,
    *   researchStatus, researchNotes, rawData, ...)
    */
-  async findRunner(raceName, year, runnerName, { skipLastNameFallback = false, bib = null } = {}) {
+  async findRunner(raceName, year, runnerName, { skipLastNameFallback = false, bib = null, noBrowser = false } = {}) {
+    // noBrowser: the storefront lookup. A scraper with a headless-browser
+    // fallback answers "could not read" instead of launching one.
+    const scraperFor = (r, y) => { const s = this.scraperFor(r, y); if (noBrowser && s) s.noBrowser = true; return s }
     console.log(`[ResearchService] Searching for runner: ${runnerName}`)
     // Dashboard event-id overrides live in a cache that only applies if
     // someone loaded it. Until this call was here, only the repair tools
     // loaded it, so a fix made in the UI never reached order research or the
     // storefront lookup. Cached for 60s; cheap on a warm instance.
     await this.loadOverrides()
-    const scraper = this.scraperFor(raceName, year)
+    const scraper = scraperFor(raceName, year)
     let results = await this.searchOnce(scraper, raceName, year, runnerName)
 
     // An apostrophe in the name: timing sites often drop it. NYRR lists
@@ -771,7 +774,7 @@ export class ResearchService {
     const plain = runnerName.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(APOSTROPHE, '').replace(/[-\u2010-\u2014]+/g, ' ').replace(/\s+/g, ' ').trim()
     if (!results.found && !results.ambiguous && results.researchStatus !== 'upstream_error' && plain && plain !== runnerName.trim()) {
       console.log(`[ResearchService] Not found as typed; trying "${plain}"`)
-      const again = await this.searchOnce(this.scraperFor(raceName, year), raceName, year, plain)
+      const again = await this.searchOnce(scraperFor(raceName, year), raceName, year, plain)
       if (again.found || again.ambiguous) {
         again.researchNotes = [again.researchNotes, `Found by searching "${plain}" (the results write the name without accents, hyphens or apostrophes).`].filter(Boolean).join(' ')
         results = again
@@ -787,7 +790,7 @@ export class ResearchService {
       const bare = plain.replace(/[\s,]+(jr|jnr|sr|snr|ii|iii|iv|v)\.?$/i, '').trim()
       if (bare && bare !== plain) {
         console.log(`[ResearchService] Not found with the suffix; trying "${bare}"`)
-        const again = await this.searchOnce(this.scraperFor(raceName, year), raceName, year, bare)
+        const again = await this.searchOnce(scraperFor(raceName, year), raceName, year, bare)
         const theirs = again.found ? scraper.parseRunnerName(again.runnerName || '').suffix : null
         if ((again.found && (!theirs || theirs === typed.suffix)) || again.ambiguous) {
           again.researchNotes = [again.researchNotes, `Found by searching "${bare}" (the results search does not take the ${runnerName.trim().split(/\s+/).pop()}).`].filter(Boolean).join(' ')
@@ -835,7 +838,7 @@ export class ResearchService {
       if (nameParts.length >= 2) {
         const lastName = nameParts[nameParts.length - 1]
         console.log(`[ResearchService] Full name not found, trying last name only: "${lastName}"`)
-        const fallbackScraper = this.scraperFor(raceName, year)
+        const fallbackScraper = scraperFor(raceName, year)
         const fallbackResults = await this.searchOnce(fallbackScraper, raceName, year, lastName)
 
         if (fallbackResults.found) {

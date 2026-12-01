@@ -405,6 +405,11 @@ export class RunSignUpScraper extends BaseScraper {
    * Search for a runner in a specific event type via Puppeteer (fallback)
    */
   async searchEventType(runnerName, eventType, resultSetId) {
+    // The storefront never launches a browser: it is seconds per launch
+    // against a 9s budget. The API and the results page answer in well
+    // under a second; when neither can be read, the shopper enters their
+    // details by hand and order research tries again later.
+    if (this.noBrowser) return this.upstreamErrorResult('RunSignUp could not be read without a browser')
     let browser = null
 
     try {

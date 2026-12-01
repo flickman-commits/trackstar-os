@@ -190,6 +190,7 @@ export default async function handler(req, res) {
       // usually just a typo. One search, then manual entry.
       researchService.findRunner(resolvedRace, year, name, {
         skipLastNameFallback: raceNeedsBrowser(resolvedRace),
+        noBrowser: true,
       }),
       new Promise(resolve =>
         setTimeout(
