@@ -117,3 +117,13 @@ test('article titles lose their numbering and labels', () => {
   assert.equal(plainTitle('Scenario 12: Happy Customer: Ask for Review 🌟'), 'Happy Customer: Ask for Review')
   assert.equal(plainTitle('Shipping'), 'Shipping')
 })
+
+test('an article in the Artelo policies group is Artelo policy; everything else is Trackstar policy', async () => {
+  const { sourceOf, sourceLabel } = await import('./helpCenter.js')
+  assert.equal(sourceOf({ group: 'Artelo policies' }), 'artelo')
+  assert.equal(sourceOf({ group: ' artelo Policies ' }), 'artelo')
+  assert.equal(sourceOf({ group: 'Scenarios' }), 'trackstar')
+  assert.equal(sourceOf({}), 'trackstar')
+  assert.match(sourceLabel({ group: 'Artelo policies' }), /^ARTELO POLICY: .*not a promise to the customer/)
+  assert.equal(sourceLabel({ group: 'Context' }), 'TRACKSTAR POLICY')
+})

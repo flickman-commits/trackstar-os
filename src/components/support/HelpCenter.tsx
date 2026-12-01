@@ -18,8 +18,10 @@ import ManageTab from './help/ManageTab'
  * and the full articles.
  */
 type Tab = 'ask' | 'playbook' | 'manage'
+export type Artelo = { articles: { slug: string; title: string }[]; url: string }
 // Kept between openings, so the playbook is there at once; read again each time Help opens.
 let cached: Topic[] | null = null
+let cachedArtelo: Artelo | null = null
 
 /** The open conversation in a few words: "Bizzy · #10849 · Not sent to production yet". */
 function contextOf(thread: ThreadDetail | null, first: string): AskContext | null {
@@ -35,10 +37,11 @@ export default function HelpCenter({ thread, rep, onUseReply, onOpenThread, onCl
   const [tab, setTab] = useState<Tab>('ask')
   const [topics, setTopicsState] = useState<Topic[] | null>(cached)
   const setTopics = (t: Topic[]) => { cached = t; setTopicsState(t) }
+  const [artelo, setArtelo] = useState<Artelo | null>(cachedArtelo)
   const [isAdmin, setIsAdmin] = useState(false)
   const [pending, setPending] = useState(0)
   useEffect(() => {
-    helpApi.topics().then(r => { setTopics(r.topics); setIsAdmin(r.isAdmin); if (r.isAdmin) helpApi.log().then(l => setPending(l.pending.length)).catch(() => {}) }).catch(e => toast.error((e as Error).message))
+    helpApi.topics().then(r => { setTopics(r.topics); cachedArtelo = { articles: r.artelo || [], url: r.arteloUrl }; setArtelo(cachedArtelo); setIsAdmin(r.isAdmin); if (r.isAdmin) helpApi.log().then(l => setPending(l.pending.length)).catch(() => {}) }).catch(e => toast.error((e as Error).message))
   }, [])
   const name = (thread?.customerName || '').trim().split(/\s+/)[0]
   const first = /^[A-Za-z][A-Za-z'.-]+$/.test(name) ? name[0].toUpperCase() + name.slice(1) : ''
@@ -54,7 +57,7 @@ export default function HelpCenter({ thread, rep, onUseReply, onOpenThread, onCl
       }>
       <div className="h-[70dvh] md:h-[calc(80vh-84px)] min-h-0 overflow-hidden">
         {tab === 'ask' && <AskTab key={thread?.id || 'none'} context={contextOf(thread, first)} onUseReply={use} onOpenThread={id => { onClose(); onOpenThread(id) }} />}
-        {tab === 'playbook' && <PlaybookTab topics={topics} onTopics={setTopics} isAdmin={isAdmin} names={{ first, rep }} onUseReply={thread ? use : undefined} />}
+        {tab === 'playbook' && <PlaybookTab topics={topics} artelo={artelo} onTopics={setTopics} isAdmin={isAdmin} names={{ first, rep }} onUseReply={thread ? use : undefined} />}
         {tab === 'manage' && isAdmin && <ManageTab onPending={setPending} />}
       </div>
     </ActionModal>

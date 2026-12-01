@@ -33,6 +33,24 @@ import { topicsText, isTopicSlug, topicDefault, plainTitle, TOPIC_GROUP } from '
 import { productionStatus } from '../orders/productionStatus.js'
 
 export const TEAM_ANSWERS_SLUG = 'answers-from-the-team'
+
+/**
+ * Artelo's own policies (Matt, 2026-12-01): what Artelo, our printer, covers
+ * for us, distilled from help.artelo.com/en/collections/10115269-artelo-policies,
+ * which stays the source. An article is Artelo's when it sits in this group and
+ * Trackstar's otherwise; reps, Ask and the drafts see which.
+ */
+export const ARTELO_GROUP = 'Artelo policies'
+export const ARTELO_POLICIES_URL = 'https://help.artelo.com/en/collections/10115269-artelo-policies'
+/** 'artelo' or 'trackstar'. Pure. */
+export const sourceOf = article => (String(article?.group || '').trim().toLowerCase() === ARTELO_GROUP.toLowerCase() ? 'artelo' : 'trackstar')
+/** How a source reads in a prompt: Artelo's terms with us are not a promise to the customer. Pure. */
+export const sourceLabel = article => (sourceOf(article) === 'artelo' ? 'ARTELO POLICY: what Artelo covers for Trackstar, not a promise to the customer' : 'TRACKSTAR POLICY')
+
+/** The Artelo policy articles, in order, for the playbook's own section. */
+export async function arteloPolicies() {
+  return prisma.supportArticle.findMany({ where: { group: { equals: ARTELO_GROUP, mode: 'insensitive' } }, orderBy: [{ position: 'asc' }, { title: 'asc' }], select: { slug: true, title: true } })
+}
 const clip = (s, n) => { const t = String(s || '').trim(); return t.length > n ? `${t.slice(0, n)}…` : t }
 const noDash = s => String(s || '').replace(/\s*[—–]\s*/g, ', ')
 const personName = a => [a?.firstName, a?.lastName].filter(Boolean).join(' ') || a?.email || 'Someone'
@@ -207,6 +225,8 @@ const ASK_SYSTEM = `You answer questions from Trackstar's customer support reps.
 
 You get the facts of the conversation they have open (the customer, their orders, where each order is), the playbook cards, the core playbook, help articles, and past cases. When they disagree: the pinned numbers and the cards win, then the articles, then the core playbook, then past cases.
 
+Each help article is marked TRACKSTAR POLICY or ARTELO POLICY. Trackstar policy is what we do for the customer. Artelo policy is what Artelo, our printer, covers for us (when they reprint or refund Trackstar, cancellations, labels); it decides whether the cost is ours or theirs and how to claim it, never what the customer is owed. When you use an Artelo policy, say so in the why ("Artelo's policy: ...").
+
 Decide, using the facts. Never answer "if it is in production... if it is not..." when the facts say which one it is. Never tell them to check something the facts already show.
 
 Whether the print itself can still change (its size, name, time, photo or design):
@@ -299,12 +319,12 @@ export async function askRequest(q, { threadId = null, previousId = null, actor 
     similarCases(searchText, { limit: 4, excludeThreadId: threadId }),
   ])
   // The pinned articles (current policies and numbers) and the team's approved answers go with every question.
-  const always = await prisma.supportArticle.findMany({ where: { OR: [{ pinned: true }, { slug: TEAM_ANSWERS_SLUG }] }, select: { slug: true, title: true, body: true } })
+  const always = await prisma.supportArticle.findMany({ where: { OR: [{ pinned: true }, { slug: TEAM_ANSWERS_SLUG }] }, select: { slug: true, title: true, group: true, body: true } })
   const used = [...always.filter(a => !articles.some(x => x.slug === a.slug)), ...articles].filter(a => a.group !== TOPIC_GROUP)
   const prompt = [
     `CORE PLAYBOOK:\n${clip(playbook, 30000)}`,
     `PLAYBOOK CARDS:\n${cards}`,
-    used.length ? `HELP ARTICLES:\n${used.map(a => `### ${a.title}\n${clip(a.body, 5000)}`).join('\n\n')}` : 'HELP ARTICLES: none matched.',
+    used.length ? `HELP ARTICLES:\n${used.map(a => `### ${a.title} [${sourceLabel(a)}]\n${clip(a.body, 5000)}`).join('\n\n')}` : 'HELP ARTICLES: none matched.',
     cases.length ? `PAST CASES:\n${casesBlock(cases)}` : 'PAST CASES: none matched.',
     facts ? `FACTS OF THE CONVERSATION THE REP HAS OPEN:\n${facts.text}` : 'The rep has no conversation open, so there are no order facts.',
     previous ? `EARLIER, THE REP ASKED:\n${previous.question}\nAND YOU ANSWERED:\n${clip(previous.answer, 2000)}\nThey are following up, so answer only what is new.` : '',
@@ -339,7 +359,7 @@ export async function ask(question, { threadId = null, previousId = null, actor 
   const parts = cleanAnswer(out.json, { repName: actor?.firstName })
   if (!parts.headline) throw new UserError('That did not come back with an answer. Try again, or ask Matt.')
   const titles = new Set((Array.isArray(out.json?.articles) ? out.json.articles : []).map(String))
-  const usedArticles = used.filter(a => titles.has(a.title)).map(a => ({ slug: a.slug, title: plainTitle(a.title) }))
+  const usedArticles = used.filter(a => titles.has(a.title)).map(a => ({ slug: a.slug, title: plainTitle(a.title), source: sourceOf(a) }))
   const caseNums = new Set((Array.isArray(out.json?.cases) ? out.json.cases : []).map(Number))
   const usedCases = cases.filter((_, i) => caseNums.has(i + 1)).map(c => ({ id: c.id, summary: c.summary, typeLabel: c.typeLabel, outcomeLabel: c.outcomeLabel }))
   const covered = out.json?.covered !== false
@@ -398,7 +418,8 @@ export async function draftReference(text, { threadId = null } = {}) {
     const articles = found.filter(a => !pinned.some(p => p.slug === a.slug))
     const parts = []
     if (pinned.length) parts.push(`CURRENT POLICIES AND NUMBERS (pinned in Help; these win over anything older):\n${pinned.map(a => `### ${a.title}\n${clip(a.body, 4000)}`).join('\n\n')}`)
-    if (articles.length) parts.push(`HELP ARTICLES that may fit (the team's own guidance):\n${articles.map(a => `### ${a.title}\n${clip(a.body, 3000)}`).join('\n\n')}`)
+    // Artelo's policies say what Artelo covers for us, never what the customer is owed (and a reply never names Artelo).
+    if (articles.length) parts.push(`HELP ARTICLES that may fit (the team's own guidance; ARTELO POLICY ones are what our printer covers for us, not a promise to the customer, and a reply never names Artelo):\n${articles.map(a => `### ${a.title} [${sourceLabel(a)}]\n${clip(a.body, 3000)}`).join('\n\n')}`)
     if (cases.length) parts.push(`PAST CASES like this one (how the team handled them; reference only, not this customer):\n${casesBlock(cases)}`)
     return parts.join('\n\n')
   } catch (err) {

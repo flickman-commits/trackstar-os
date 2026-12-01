@@ -5,6 +5,7 @@ import HelpText from '../HelpText'
 import { helpApi, type Article, type AskAnswer } from '@/lib/helpApi'
 import { modalCancel, modalPrimary } from '@/lib/ui'
 import ReplyCard from './ReplyCard'
+import PolicyTag from './PolicyTag'
 
 /**
  * Help > Ask. One big box: the rep explains the situation and gets one line,
@@ -115,10 +116,13 @@ function Answer({ asked, onUse, onOpenThread }: { asked: Asked; onUse?: (body: s
     try { setArticle((await helpApi.article(slug)).article) } catch (e) { toast.error((e as Error).message) }
   }
   const more = Boolean(answer.why || answer.articles.length || answer.cases.length)
+  // An answer built on Artelo's policy says so up front: it is what Artelo covers for us, not what we promise the customer.
+  const fromArtelo = answer.articles.some(a => a.source === 'artelo')
   return (
     <div>
       <p className="text-sm text-off-black/50">{question}</p>
       {!answer.covered && <p className="mt-3 inline-block rounded-full bg-amber-50 px-3 py-1 text-[13px] text-amber-800">Not in the playbook</p>}
+      {fromArtelo && <PolicyTag source="artelo" className="mt-3" />}
       <h3 className="mt-2 text-2xl font-semibold leading-snug text-off-black">{answer.headline}</h3>
       {answer.steps.length > 0 && <Steps steps={answer.steps} className="mt-5" />}
       {answer.reply && <div className="mt-6"><ReplyCard text={answer.reply} onUse={onUse} /></div>}
@@ -141,7 +145,7 @@ function Answer({ asked, onUse, onOpenThread }: { asked: Asked; onUse?: (body: s
       {why && (
         <div className="mt-3 space-y-4 text-sm text-off-black/75">
           {answer.why && <p className="leading-relaxed">{answer.why}</p>}
-          {answer.articles.length > 0 && <div className="flex flex-wrap gap-1.5">{answer.articles.map(a => <button key={a.slug} onClick={() => openArticle(a.slug)} className={`px-3 py-1 rounded-full border text-[13px] ${article?.slug === a.slug ? 'border-off-black/40 text-off-black' : 'border-border-gray hover:border-off-black/30'}`}>{a.title}</button>)}</div>}
+          {answer.articles.length > 0 && <div className="flex flex-wrap gap-1.5">{answer.articles.map(a => <button key={a.slug} onClick={() => openArticle(a.slug)} className={`inline-flex items-center gap-1.5 pl-1.5 pr-3 py-1 rounded-full border text-[13px] ${article?.slug === a.slug ? 'border-off-black/40 text-off-black' : 'border-border-gray hover:border-off-black/30'}`}><PolicyTag source={a.source || 'trackstar'} />{a.title}</button>)}</div>}
           {article && <div className="rounded-2xl border border-border-gray p-4"><HelpText text={article.body} /></div>}
           {answer.cases.length > 0 && (
             <div>

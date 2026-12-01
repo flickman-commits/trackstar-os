@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ChevronDown, ChevronLeft, Loader2, Search } from 'lucide-react'
+import { ArrowUpRight, ChevronDown, ChevronLeft, Loader2, Search } from 'lucide-react'
 import { toast } from 'sonner'
 import HelpText from '../HelpText'
 import { helpApi, type Article, type Topic } from '@/lib/helpApi'
@@ -7,18 +7,23 @@ import { modalCancel, modalPrimary } from '@/lib/ui'
 import { Steps } from './AskTab'
 import ReplyCard from './ReplyCard'
 import { fillNames } from './reply'
+import PolicyTag from './PolicyTag'
+import { sourceOfGroup } from './policySource'
+import type { Artelo } from '../HelpCenter'
 
 /**
  * Help > Playbook: a short list of the messages customers send, and one
  * screen for each (server/domain/support/helpTopics.js): what to do, what to
  * say, the exceptions. The long articles are folded under Full details. The
- * list and the card scroll on their own.
+ * list and the card scroll on their own. Artelo's own policies (what our
+ * printer covers for us) are their own section, each page tagged Artelo policy
+ * with a link to Artelo's page, which stays the source.
  */
 const PRICES = 'current-policies-and-numbers'
 type Hit = { slug: string; title: string; excerpt: string }
 type Names = { first?: string | null; rep?: string | null }
 
-export default function PlaybookTab({ topics, onTopics, isAdmin, names, onUseReply }: { topics: Topic[] | null; onTopics: (t: Topic[]) => void; isAdmin: boolean; names: Names; onUseReply?: (body: string) => void }) {
+export default function PlaybookTab({ topics, artelo, onTopics, isAdmin, names, onUseReply }: { topics: Topic[] | null; artelo: Artelo | null; onTopics: (t: Topic[]) => void; isAdmin: boolean; names: Names; onUseReply?: (body: string) => void }) {
   // On the phone the list and the card take turns, so nothing is open to start with.
   const [open, setOpen] = useState<string | null>(() => (window.innerWidth >= 768 ? PRICES : null))
   const [filter, setFilter] = useState('')
@@ -35,7 +40,8 @@ export default function PlaybookTab({ topics, onTopics, isAdmin, names, onUseRep
     const all = [{ slug: PRICES, title: 'Prices and policies', text: 'price prices policy shipping delivery size sizes discount code refund' }, ...(topics || []).map(x => ({ slug: x.slug, title: x.title, text: x.body.toLowerCase() }))]
     return t ? all.filter(x => x.title.toLowerCase().includes(t) || x.text.includes(t)) : all
   }, [topics, t])
-  const more = hits.filter(h => h.slug !== PRICES && !(topics || []).some(x => x.slug === h.slug))
+  const arteloList = (artelo?.articles || []).filter(a => !t || a.title.toLowerCase().includes(t) || (t.length >= 3 && 'artelo policies'.includes(t)))
+  const more = hits.filter(h => h.slug !== PRICES && !(topics || []).some(x => x.slug === h.slug) && !arteloList.some(a => a.slug === h.slug))
   const topic = topics?.find(x => x.slug === open)
   const item = (slug: string, title: string) => (
     <button key={slug} onClick={() => setOpen(slug)} className={`block w-full text-left px-3 py-2.5 md:py-2 rounded-lg text-[15px] md:text-sm transition-colors ${open === slug ? 'bg-off-black/[0.06] text-off-black font-medium' : 'text-off-black/70 hover:bg-off-black/[0.03] hover:text-off-black'}`}>{title}</button>
@@ -50,15 +56,17 @@ export default function PlaybookTab({ topics, onTopics, isAdmin, names, onUseRep
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 pb-4">
           {!topics && <Loader2 className="w-4 h-4 m-3 animate-spin text-off-black/30" />}
           {topics && list.map(x => item(x.slug, x.title))}
+          {topics && arteloList.length > 0 && <div className="px-3 pt-5 pb-1 text-xs text-off-black/40">Artelo policies</div>}
+          {topics && arteloList.map(a => item(a.slug, a.title))}
           {t && more.length > 0 && <div className="px-3 pt-4 pb-1 text-xs text-off-black/40">More details</div>}
           {t && more.map(h => item(h.slug, plain(h.title)))}
-          {t && topics && !list.length && !more.length && <div className="px-3 py-2 text-sm text-off-black/45">Nothing matches. Try Ask.</div>}
+          {t && topics && !list.length && !arteloList.length && !more.length && <div className="px-3 py-2 text-sm text-off-black/45">Nothing matches. Try Ask.</div>}
         </div>
       </nav>
       <div className={`${open ? 'block' : 'hidden md:block'} flex-1 min-w-0 min-h-0 overflow-y-auto overscroll-contain`} key={open || 'none'}>
         <div className="max-w-[640px] px-5 md:px-8 py-5 md:py-7">
           <button onClick={() => setOpen(null)} className="md:hidden mb-3 -ml-1 inline-flex items-center gap-1 text-sm text-off-black/60"><ChevronLeft className="w-4 h-4" />Playbook</button>
-          {topic ? <Card topic={topic} names={names} isAdmin={isAdmin} onUseReply={onUseReply} onSaved={onTopics} /> : open ? <ArticleView slug={open} /> : null}
+          {topic ? <Card topic={topic} names={names} isAdmin={isAdmin} onUseReply={onUseReply} onSaved={onTopics} /> : open ? <ArticleView slug={open} arteloUrl={artelo?.url} /> : null}
         </div>
       </div>
     </div>
@@ -135,7 +143,7 @@ function Detail({ slug, title }: { slug: string; title: string }) {
   )
 }
 
-function ArticleView({ slug, bare }: { slug: string; bare?: boolean }) {
+function ArticleView({ slug, bare, arteloUrl }: { slug: string; bare?: boolean; arteloUrl?: string }) {
   const [article, setArticle] = useState<Article | null>(null)
   useEffect(() => { let live = true; setArticle(null); helpApi.article(slug).then(r => { if (live) setArticle(r.article) }).catch(e => toast.error((e as Error).message)); return () => { live = false } }, [slug])
   if (!article) return <Loader2 className="w-4 h-4 animate-spin text-off-black/30" />
@@ -143,7 +151,13 @@ function ArticleView({ slug, bare }: { slug: string; bare?: boolean }) {
   const body = slug === PRICES ? article.body.replace(/\n###\s*Also stated in[\s\S]*$/i, '').replace(/^[^\n]*\n+(?=###)/, '') : article.body
   return (
     <div>
-      {!bare && <h3 className="text-2xl font-semibold text-off-black mb-4">{slug === PRICES ? 'Prices and policies' : plain(article.title)}</h3>}
+      {!bare && <h3 className="text-2xl font-semibold text-off-black mb-2">{slug === PRICES ? 'Prices and policies' : plain(article.title)}</h3>}
+      {!bare && (
+        <div className="mb-5 flex flex-wrap items-center gap-x-3 gap-y-1">
+          <PolicyTag source={sourceOfGroup(article.group)} />
+          {sourceOfGroup(article.group) === 'artelo' && arteloUrl && <a href={arteloUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-0.5 text-[13px] text-[#4600D6] hover:underline underline-offset-2">Artelo's own policies<ArrowUpRight className="w-3.5 h-3.5" /></a>}
+        </div>
+      )}
       {slug === PRICES ? <Facts text={body} /> : <HelpText text={body} className="!text-[15px] !space-y-2.5" />}
     </div>
   )

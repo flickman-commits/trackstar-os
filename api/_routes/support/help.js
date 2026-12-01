@@ -4,7 +4,7 @@
  *
  * Anyone on Support (capability "support"):
  *   GET                                   the article list
- *   GET  ?topics=1                        the short playbook cards (helpTopics.js)
+ *   GET  ?topics=1                        the short playbook cards (helpTopics.js) and the Artelo policies
  *   GET  ?slug=                           one article, with its versions
  *   GET  ?search=                         articles that match, best first, with an excerpt
  *   GET  ?log=1                           recent questions and the corrections waiting
@@ -21,7 +21,7 @@
  */
 import { setCors } from '../../_lib/auth.js'
 import { requireCapability, recordAudit } from '../../_lib/users.js'
-import { listArticles, getArticle, searchArticles, saveArticle, markReviewed, restoreArticleVersion, deleteArticle, ask, feedback, reviewCorrection, questionLog } from '../../../server/domain/support/helpCenter.js'
+import { listArticles, getArticle, searchArticles, saveArticle, markReviewed, restoreArticleVersion, deleteArticle, ask, feedback, reviewCorrection, questionLog, arteloPolicies, ARTELO_POLICIES_URL } from '../../../server/domain/support/helpCenter.js'
 import { listTopics } from '../../../server/domain/support/helpTopics.js'
 import { setCase, CASE_TYPES, CASE_OUTCOMES, CASE_SELECT } from '../../../server/domain/support/cases.js'
 import { publicMessage, publicStatus } from '../../../server/domain/support/errors.js'
@@ -36,7 +36,7 @@ export default async function handler(req, res) {
     if (!user) return
     if (req.method === 'GET') {
       const q = req.query || {}
-      if (q.topics) return res.status(200).json({ topics: await listTopics(), isAdmin: user.role === 'admin' })
+      if (q.topics) return res.status(200).json({ topics: await listTopics(), artelo: await arteloPolicies(), arteloUrl: ARTELO_POLICIES_URL, isAdmin: user.role === 'admin' })
       if (q.slug) return res.status(200).json({ article: await getArticle(q.slug) })
       if (q.search) return res.status(200).json({ results: (await searchArticles(String(q.search).slice(0, 300), { limit: 12 })).map(({ body, ...r }) => r) })
       if (q.log) return res.status(200).json(await questionLog())

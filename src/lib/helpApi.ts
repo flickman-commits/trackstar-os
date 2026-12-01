@@ -13,7 +13,7 @@ const post = <T,>(body: unknown) => request<T>('/api/support/help', { method: 'P
 
 export type ArticleRow = { id: string; slug: string; title: string; group: string; position: number; pinned: boolean; updatedAt: string; reviewedAt: string | null; reviewEveryDays: number; stale: string[] }
 export type Article = Omit<ArticleRow, 'stale'> & { body: string; versions: { id: string; createdAt: string; createdById: string | null }[] }
-export type AskAnswer = { id: string; headline: string; steps: string[]; reply: string; why: string; articles: { slug: string; title: string }[]; cases: { id: string; summary: string; typeLabel: string; outcomeLabel: string }[]; covered: boolean }
+export type AskAnswer = { id: string; headline: string; steps: string[]; reply: string; why: string; articles: { slug: string; title: string; source?: 'artelo' | 'trackstar' }[]; cases: { id: string; summary: string; typeLabel: string; outcomeLabel: string }[]; covered: boolean }
 /** A playbook card (server/domain/support/helpTopics.js): one kind of message, one screen. */
 export type Topic = { slug: string; title: string; body: string; steps: string[]; notes: string[]; replies: { label: string; text: string }[]; details: { slug: string; title: string }[] }
 export type Question = { id: string; askedByName: string; threadId: string | null; question: string; answer: string; sources: { articles?: { slug: string; title: string }[]; cases?: { id: string; summary: string }[]; covered?: boolean } | null; feedback: 'helpful' | 'wrong' | null; correction: string | null; review: 'pending' | 'approved' | 'dismissed' | null; createdAt: string }
@@ -22,7 +22,7 @@ export type Choice = [string, string]
 
 export const helpApi = {
   articles: () => request<{ articles: ArticleRow[]; isAdmin: boolean }>('/api/support/help'),
-  topics: () => request<{ topics: Topic[]; isAdmin: boolean }>('/api/support/help?topics=1'),
+  topics: () => request<{ topics: Topic[]; artelo: { slug: string; title: string }[]; arteloUrl: string; isAdmin: boolean }>('/api/support/help?topics=1'),
   article: (slug: string) => request<{ article: Article }>(`/api/support/help?slug=${encodeURIComponent(slug)}`),
   search: (q: string) => request<{ results: { slug: string; title: string; group: string; excerpt: string }[] }>(`/api/support/help?search=${encodeURIComponent(q)}`),
   log: () => request<{ recent: Question[]; pending: Question[] }>('/api/support/help?log=1'),
