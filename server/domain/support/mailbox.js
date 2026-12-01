@@ -605,6 +605,13 @@ export async function refreshThread(thread, stored, { backfill = false, mailbox 
     if (stored.direction === 'in' && thread.status !== 'escalated' && thread.status !== 'open') data.status = 'open'
     if (stored.direction === 'out' && thread.status === 'open') data.status = 'waiting'
     if (stored.direction === 'in' && thread.snoozedUntil) data.snoozedUntil = null
+    // A customer writing on a conversation nobody has (closed unassigned, or
+    // from before routing existed) is new work: it is routed like a new one.
+    // Without this it reopened as Unassigned (Matt, 2026-12-01).
+    if (stored.direction === 'in' && !bounce && !thread.assigneeId && !thread.filtered && !thread.mergedIntoId) {
+      const to = await defaultAssigneeId(thread.channel || 'email')
+      if (to) data.assigneeId = to
+    }
     // A bounce marks the thread (a person has to find the right address); our
     // next send, or a real reply from the customer, clears it.
     if (bounce) data.bouncedAt = stored.sentAt
