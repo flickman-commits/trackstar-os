@@ -396,7 +396,9 @@ model OrderComment {
   id         String   @id @default(cuid())
   orderId    String
   text       String?
+  // The first image, kept for everything that reads one; imageUrls holds them all (up to 5).
   imageUrl   String?
+  imageUrls  String[] @default([])
   createdAt  DateTime @default(now())
   // Who wrote it. Nullable because every comment written before sign-ins
   // existed has no author, and inventing one would be a lie.

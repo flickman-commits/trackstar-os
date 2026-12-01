@@ -227,6 +227,8 @@ export interface OrderComment {
   orderId: string
   text: string | null
   imageUrl: string | null
+  /** Every image on the comment (up to 5); older comments have only imageUrl. */
+  imageUrls?: string[]
   createdAt: string
   /** Denormalised at write time, so it survives the author's account being deleted. */
   authorName: string | null
@@ -464,3 +466,9 @@ export type EditValues = {
   swimTime?: string; swimDistance?: string; bikeTime?: string; bikeDistance?: string; runTime?: string; runDistance?: string
   printTitle1?: string; printTitle2?: string
 }
+
+/** A comment's images: the list when it has one, else its single older image. */
+export const commentImages = (c: Pick<OrderComment, 'imageUrl' | 'imageUrls'>) => (c.imageUrls?.length ? c.imageUrls : c.imageUrl ? [c.imageUrl] : [])
+
+/** How many images one comment can carry. */
+export const MAX_COMMENT_IMAGES = 5

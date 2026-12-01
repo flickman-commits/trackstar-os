@@ -77,6 +77,40 @@ export function EarlierVersions({ proofs, open, onToggle }: { proofs: StageProof
   )
 }
 
+/**
+ * What the customer wrote back on each round of proofs, oldest first: one note
+ * per round (a revision request covers the round, so its proofs share it), and
+ * the note they left when they approved. Folded away until asked for.
+ */
+export function RevisionNotes({ proofs, open, onToggle }: { proofs: StageProof[]; open: boolean; onToggle: () => void }) {
+  const notes: { key: string; round: number; approved: boolean; text: string; at: string }[] = []
+  const seen = new Set<string>()
+  for (const p of [...proofs].sort((a, b) => a.batch - b.batch || a.version - b.version)) {
+    const text = (p.customerFeedback || '').trim()
+    if (!text || !['revision_requested', 'approved'].includes(p.status)) continue
+    const key = `${p.batch}|${p.status}|${text}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    notes.push({ key: p.id, round: p.batch, approved: p.status === 'approved', text, at: p.updatedAt })
+  }
+  if (!notes.length) return null
+  const asks = notes.filter(n => !n.approved).length
+  return (
+    <Fold label={asks ? `Customer's revision notes (${asks})` : "Customer's note on approval"} open={open} onToggle={onToggle}>
+      <ol className="space-y-2 pl-5">
+        {notes.map(n => (
+          <li key={n.key} className={`rounded-md border px-3 py-2 ${n.approved ? 'border-emerald-200 bg-emerald-50/60' : 'border-amber-200 bg-amber-50/60'}`}>
+            <p className="text-[11px] font-medium text-off-black/50">
+              {n.approved ? 'With their approval' : `Round ${n.round} revision`} · {new Date(n.at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+            </p>
+            <p className="mt-0.5 text-[13px] leading-snug text-off-black whitespace-pre-wrap">{n.text}</p>
+          </li>
+        ))}
+      </ol>
+    </Fold>
+  )
+}
+
 export function Timeline({ events }: { events: TimelineEvent[] }) {
   return (
     <ol className="relative space-y-2.5">

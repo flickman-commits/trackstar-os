@@ -2,7 +2,9 @@
  * /api/orders/comments
  *
  * GET    ?orderId=xxx            — List comments for an order (newest first)
- * POST   { orderId, text?, imageUrl? } — Add a comment
+ * POST   { orderId, action: 'image', imageData, imageName } — Upload one image for a comment being written: { url }
+ * POST   { orderId, text?, imageUrls? }   — Add a comment, with up to 5 images uploaded first
+ * POST   { orderId, text?, imageData, imageName } — Add a comment with one image (older callers)
  * DELETE { commentId }           — Delete a comment + its image from storage
  */
 
@@ -36,40 +38,31 @@ export default async function handler(req, res) {
       const { orderId, text, imageData, imageName } = body
 
       if (!orderId) return res.status(400).json({ error: 'orderId is required' })
-      if (!text && !imageData) return res.status(400).json({ error: 'text or imageData is required' })
-
       const order = await prisma.order.findUnique({ where: { id: orderId } })
       if (!order) return res.status(404).json({ error: 'Order not found' })
 
-      // Upload image to Supabase Storage if provided (server-side with service role key)
-      let imageUrl = null
-      if (imageData) {
-        const supabase = storage()
-        // Raster images only: the bucket is public, and an SVG (or anything a
-        // browser sniffs as HTML) served from it would run script.
-        const ext = String((imageName || 'image.png').split('.').pop() || 'png').toLowerCase()
-        const COMMENT_TYPES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', heic: 'image/heic' }
-        if (!COMMENT_TYPES[ext]) return res.status(400).json({ error: 'Attach a PNG, JPG, GIF, WebP or HEIC image.' })
-        const timestamp = Date.now()
-        const randomSuffix = Math.random().toString(36).substring(2, 8)
-        const filePath = `${orderId}/${timestamp}-${randomSuffix}.${ext}`
-
-        // Convert base64 to buffer
-        const buffer = Buffer.from(imageData, 'base64')
-        const { error: uploadErr } = await supabase.storage
-          .from('order-comments')
-          .upload(filePath, buffer, { contentType: COMMENT_TYPES[ext], upsert: false })
-
-        if (uploadErr) {
-          console.error('[comments] Image upload failed:', uploadErr.message)
-          return res.status(500).json({ error: 'The image did not upload. Try again.' })
-        }
-
-        const { data: { publicUrl } } = supabase.storage
-          .from('order-comments')
-          .getPublicUrl(filePath)
-        imageUrl = publicUrl
+      // One image per request: five phone photos in one body would pass the
+      // 4.5MB a request can carry, so the page uploads each, then saves the comment.
+      if (body.action === 'image') {
+        if (!imageData) return res.status(400).json({ error: 'imageData is required' })
+        const up = await uploadCommentImage(orderId, imageData, imageName)
+        if (up.error) return res.status(up.status).json({ error: up.error })
+        return res.status(200).json({ url: up.url })
       }
+
+      // Only images uploaded above for this order: never a link from anywhere else.
+      const ours = storage().storage.from('order-comments').getPublicUrl(`${orderId}/`).data.publicUrl
+      const given = Array.isArray(body.imageUrls) ? body.imageUrls.filter(u => typeof u === 'string') : []
+      if (given.length > MAX_IMAGES) return res.status(400).json({ error: `Up to ${MAX_IMAGES} images on a comment.` })
+      if (given.some(u => !u.startsWith(ours) || u.slice(ours.length).includes('/'))) return res.status(400).json({ error: 'Those images are not this order\'s uploads. Attach them again.' })
+      const imageUrls = [...given]
+      if (imageData) {
+        const up = await uploadCommentImage(orderId, imageData, imageName)
+        if (up.error) return res.status(up.status).json({ error: up.error })
+        imageUrls.push(up.url)
+      }
+      if (!text && !imageUrls.length) return res.status(400).json({ error: 'Write something or attach an image.' })
+      const imageUrl = imageUrls[0] || null
 
       // The session token carries no name, only id/email/role, so read the
       // author rather than stamping an email onto every comment. authorName is
@@ -81,12 +74,13 @@ export default async function handler(req, res) {
           orderId,
           text: text || null,
           imageUrl,
+          imageUrls,
           authorId: author?.isSystem ? null : author?.id ?? null,
           authorName: (author && !author.isSystem ? fullName(author) : null) || actor.email || null,
         }
       })
 
-      console.log(`[comments] Added to order ${order.orderNumber}: ${text ? 'text' : ''}${imageUrl ? ' +image' : ''}`)
+      console.log(`[comments] Added to order ${order.orderNumber}: ${text ? 'text' : ''}${imageUrls.length ? ` +${imageUrls.length} image${imageUrls.length === 1 ? '' : 's'}` : ''}`)
 
       // Slack notification to Dan when a comment is added (fire and forget)
       if (text && order.trackstarOrderType === 'custom') {
@@ -119,14 +113,13 @@ export default async function handler(req, res) {
         return res.status(403).json({ error: 'Only an admin can delete someone else\'s comment.' })
       }
 
-      // Clean up image from Supabase Storage if present
-      if (comment.imageUrl) {
+      // Clean up its images from Supabase Storage
+      const paths = [...new Set([comment.imageUrl, ...(comment.imageUrls || [])].filter(Boolean))]
+        .map(u => u.match(/\/storage\/v1\/object\/public\/order-comments\/(.+)$/)?.[1])
+        .filter(Boolean).map(p => decodeURIComponent(p))
+      if (paths.length) {
         try {
-          const supabase = storage()
-          const match = comment.imageUrl.match(/\/storage\/v1\/object\/public\/order-comments\/(.+)$/)
-          if (match?.[1]) {
-            await supabase.storage.from('order-comments').remove([decodeURIComponent(match[1])])
-          }
+          await storage().storage.from('order-comments').remove(paths)
         } catch (e) {
           console.warn('[comments] Failed to delete image from storage:', e.message)
         }
@@ -148,4 +141,25 @@ export default async function handler(req, res) {
     console.error('[comments] Error:', error)
     return sendPublicError(res, error)
   }
+}
+
+const MAX_IMAGES = 5
+// Raster images only: the bucket is public, and an SVG (or anything a
+// browser sniffs as HTML) served from it would run script.
+const COMMENT_TYPES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', heic: 'image/heic' }
+
+/** Store one comment image under the order's folder: { url } or { error, status }. */
+async function uploadCommentImage(orderId, imageData, imageName) {
+  const ext = String((imageName || 'image.png').split('.').pop() || 'png').toLowerCase()
+  if (!COMMENT_TYPES[ext]) return { error: 'Attach a PNG, JPG, GIF, WebP or HEIC image.', status: 400 }
+  const filePath = `${orderId}/${Date.now()}-${Math.random().toString(36).substring(2, 8)}.${ext}`
+  const supabase = storage()
+  const { error } = await supabase.storage
+    .from('order-comments')
+    .upload(filePath, Buffer.from(imageData, 'base64'), { contentType: COMMENT_TYPES[ext], upsert: false })
+  if (error) {
+    console.error('[comments] Image upload failed:', error.message)
+    return { error: 'The image did not upload. Try again.', status: 500 }
+  }
+  return { url: supabase.storage.from('order-comments').getPublicUrl(filePath).data.publicUrl }
 }

@@ -30,7 +30,7 @@ import PhotoCropper from '@/components/PhotoCropper'
 import OrderProduction from '@/components/orders/OrderProduction'
 import OrderSupportActions from '@/components/orders/OrderSupportActions'
 import { isActivityNote } from '@/lib/orderNotes'
-import { StageCard, Fold, ProofImage, ApprovedBadge, EarlierVersions, SentRecord } from '@/components/orders/customStages'
+import { StageCard, Fold, ProofImage, ApprovedBadge, EarlierVersions, RevisionNotes, SentRecord } from '@/components/orders/customStages'
 import { customStage, approvedProof, useOrderProofs, day as stageDay } from '@/components/orders/customStage'
 import { BulkSendLine, BulkAddressAction } from '@/components/orders/BulkRunnerSend'
 import ConvertToCustomModal from '@/components/orders/ConvertToCustomModal'
@@ -41,6 +41,7 @@ import type { ToastMessage } from '@/components/orders/Toast'
 import {
   type ActiveView, type DesignStatus, type EditValues, type Order, type OrderComment, type PossibleMatch,
   DESIGN_STATUS_CONFIG, ENDED_STATUS, customEnded, mapOrder,
+  commentImages as commentImageList, MAX_COMMENT_IMAGES,
 } from '@/components/orders/orderModel'
 import StatusPill from '@/components/orders/StatusPill'
 import {
@@ -474,6 +475,7 @@ export default function OrderDetail({
   const [openConvos, setOpenConvos] = useState<{ orderId: string; open: number } | null>(null)
   const [briefShown, setBriefShown] = useState<string | null>(null)
   const [earlierOpen, setEarlierOpen] = useState(false)
+  const [notesOpen, setNotesOpen] = useState(false)
   // After approval a custom order's stages show the approved proof large (customStages.tsx).
   const stageProofs = useOrderProofs(selectedOrder?.id || '', !!selectedOrder && selectedOrder.trackstarOrderType === 'custom' && (!!customEnded(selectedOrder) || ['approved_by_customer', 'final_pdf_uploaded', 'sent_to_production'].includes(selectedOrder.designStatus || '')))
   const [isLoadingComments, setIsLoadingComments] = useState(false)
@@ -487,8 +489,8 @@ export default function OrderDetail({
   const [customDetailsOpen, setCustomDetailsOpen] = useState(false)
   // Each order opens folded on a phone: the print first, details on request.
   useEffect(() => { setCustomDetailsOpen(false) }, [selectedOrder?.id])
-  const [commentImageFile, setCommentImageFile] = useState<File | null>(null)
-  const [commentImagePreview, setCommentImagePreview] = useState<string | null>(null)
+  // Images on the comment being written, each with its preview (up to MAX_COMMENT_IMAGES).
+  const [commentImages, setCommentImages] = useState<{ file: File; preview: string }[]>([])
   const [isSubmittingComment, setIsSubmittingComment] = useState(false)
   // One action at a time on the buttons that act at once (render, accept,
   // comment): a ref, so two clicks in the same instant cannot both start one.
@@ -1080,18 +1082,23 @@ export default function OrderDetail({
   }
 
   const submitComment = async () => {
-    if (!selectedOrder || (!newCommentText.trim() && !commentImageFile)) return
+    if (!selectedOrder || (!newCommentText.trim() && !commentImages.length)) return
     const commentOrderId = selectedOrder.id
     setIsSubmittingComment(true)
     try {
-      let imageData: string | null = null
-      let imageName: string | null = null
-      if (commentImageFile) {
-        // Phone photos are often past what one request can carry (shrinkImage.ts).
-        const small = await shrinkImage(commentImageFile)
-        imageData = await fileToBase64(small)
-        imageName = small.name
-      }
+      // Each image goes up on its own, side by side: five phone photos in one
+      // request would pass what a request can carry (shrinkImage.ts shrinks each).
+      const imageUrls = await Promise.all(commentImages.map(async ({ file }) => {
+        const small = await shrinkImage(file)
+        const r = await apiFetch('/api/orders/comments', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ orderId: commentOrderId, action: 'image', imageData: await fileToBase64(small), imageName: small.name }),
+        })
+        const d = await r.json().catch(() => ({}))
+        if (!r.ok || !d.url) throw new Error(d.error || (r.status === 413 ? 'An image is too big. Try a smaller one or a screenshot of it.' : 'An image did not upload. Try again.'))
+        return d.url as string
+      }))
 
       const response = await apiFetch('/api/orders/comments', {
         method: 'POST',
@@ -1099,8 +1106,7 @@ export default function OrderDetail({
         body: JSON.stringify({
           orderId: commentOrderId,
           text: newCommentText.trim() || null,
-          imageData,
-          imageName
+          imageUrls,
         })
       })
 
@@ -1112,9 +1118,7 @@ export default function OrderDetail({
       // Still on the same order? Otherwise the comment is saved and shows when that order is opened again.
       if (openIdRef.current === commentOrderId) setOrderComments(prev => [data.comment, ...prev])
       setNewCommentText('')
-      setCommentImageFile(null)
-      if (commentImagePreview) URL.revokeObjectURL(commentImagePreview)
-      setCommentImagePreview(null)
+      clearCommentImages()
       // Update commentCount on the order in the list so the icon shows
       setOrders(prev => prev.map(o => o.id === commentOrderId ? { ...o, commentCount: (o.commentCount || 0) + 1 } : o))
       setSelectedOrder(prev => prev && prev.id === commentOrderId ? { ...prev, commentCount: (prev.commentCount || 0) + 1 } : prev)
@@ -1173,33 +1177,38 @@ export default function OrderDetail({
     }
   }
 
+  /** Add images to the comment, up to MAX_COMMENT_IMAGES in all; any past that are left off, and the page says so. */
+  const addCommentImages = (files: File[]) => {
+    const images = files.filter(f => f.type.startsWith('image/'))
+    if (!images.length) return
+    const room = MAX_COMMENT_IMAGES - commentImages.length
+    if (images.length > room) setToast({ message: `Up to ${MAX_COMMENT_IMAGES} images on a comment${room > 0 ? `: added the first ${room}` : ''}.`, type: 'error' })
+    if (room <= 0) return
+    setCommentImages(prev => [...prev, ...images.slice(0, room).map(file => ({ file, preview: URL.createObjectURL(file) }))].slice(0, MAX_COMMENT_IMAGES))
+  }
+
   const handleCommentPaste = (e: React.ClipboardEvent) => {
-    const items = e.clipboardData.items
-    for (const item of Array.from(items)) {
-      if (item.type.startsWith('image/')) {
-        e.preventDefault()
-        const file = item.getAsFile()
-        if (file) {
-          setCommentImageFile(file)
-          setCommentImagePreview(URL.createObjectURL(file))
-        }
-        break
-      }
-    }
+    const files = Array.from(e.clipboardData.items).filter(i => i.type.startsWith('image/')).map(i => i.getAsFile()).filter((f): f is File => !!f)
+    if (!files.length) return
+    e.preventDefault()
+    addCommentImages(files)
   }
 
   const handleCommentFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (file) {
-      setCommentImageFile(file)
-      setCommentImagePreview(URL.createObjectURL(file))
-    }
+    addCommentImages(Array.from(e.target.files || []))
+    // Picking the same file again still fires a change.
+    e.target.value = ''
   }
 
-  const clearCommentImage = () => {
-    setCommentImageFile(null)
-    if (commentImagePreview) URL.revokeObjectURL(commentImagePreview)
-    setCommentImagePreview(null)
+  const removeCommentImage = (index: number) => {
+    const gone = commentImages[index]
+    if (gone) URL.revokeObjectURL(gone.preview)
+    setCommentImages(prev => prev.filter((_, i) => i !== index))
+  }
+
+  const clearCommentImages = () => {
+    commentImages.forEach(i => URL.revokeObjectURL(i.preview))
+    setCommentImages([])
     if (commentFileInputRef.current) commentFileInputRef.current.value = ''
   }
 
@@ -1208,8 +1217,7 @@ export default function OrderDetail({
     if (selectedOrder?.id) {
       fetchComments(selectedOrder.id)
       setNewCommentText('')
-      setCommentImageFile(null)
-      setCommentImagePreview(null)
+      setCommentImages([])
     } else {
       setOrderComments([])
     }
@@ -1350,10 +1358,14 @@ Thank you!`
                       <div className="space-y-1.5">
                         {notes.map(comment => (
                           <div key={comment.id}>
-                            {comment.imageUrl && (
-                              <a href={comment.imageUrl} target="_blank" rel="noopener noreferrer">
-                                <img src={comment.imageUrl} alt="Attachment" className="max-h-32 rounded-md mb-1.5 border border-amber-200 hover:opacity-90" />
-                              </a>
+                            {commentImageList(comment).length > 0 && (
+                              <div className="flex flex-wrap gap-1.5 mb-1.5">
+                                {commentImageList(comment).map((url, i) => (
+                                  <a key={url} href={url} target="_blank" rel="noopener noreferrer">
+                                    <img src={url} alt={`Attachment ${i + 1}`} className="max-h-32 rounded-md border border-amber-200 hover:opacity-90" />
+                                  </a>
+                                ))}
+                              </div>
                             )}
                             {comment.text && <NoteText text={comment.text} author={comment.authorName} />}
                             <div className="flex items-center justify-between gap-2 mt-0.5">
@@ -1397,11 +1409,11 @@ Thank you!`
       {confirmModal}
       {showCommentBox && selectedOrder && (
         <ActionModal icon={MessageSquareText} title="Add comment" sub={selectedOrder.displayOrderNumber} busy={isSubmittingComment}
-          onClose={() => { setShowCommentBox(false); setNewCommentText(''); clearCommentImage() }}
-          hint="Paste an image straight into the box."
+          onClose={() => { setShowCommentBox(false); setNewCommentText(''); clearCommentImages() }}
+          hint={`Paste images straight into the box, up to ${MAX_COMMENT_IMAGES}.`}
           footer={<>
-            <button onClick={() => { setShowCommentBox(false); setNewCommentText(''); clearCommentImage() }} disabled={isSubmittingComment} className={modalCancel}>Cancel</button>
-            <button onClick={() => once('comment', submitComment)} disabled={isSubmittingComment || pending !== null || (!newCommentText.trim() && !commentImageFile)} className={modalPrimary}>
+            <button onClick={() => { setShowCommentBox(false); setNewCommentText(''); clearCommentImages() }} disabled={isSubmittingComment} className={modalCancel}>Cancel</button>
+            <button onClick={() => once('comment', submitComment)} disabled={isSubmittingComment || pending !== null || (!newCommentText.trim() && !commentImages.length)} className={modalPrimary}>
               {isSubmittingComment && <Loader2 className="w-4 h-4 animate-spin" />}Add comment
             </button>
           </>}>
@@ -1415,18 +1427,24 @@ Thank you!`
             rows={4}
             autoFocus
           />
-          {commentImagePreview && (
-            <div className="relative inline-block">
-              <img src={commentImagePreview} alt="Upload preview" className="max-h-48 rounded-xl border border-border-gray" />
-              <button onClick={clearCommentImage} aria-label="Remove image" className="absolute -top-2 -right-2 bg-dark-fill text-white rounded-full w-6 h-6 flex items-center justify-center hover:bg-off-black/85">
-                <X className="w-3.5 h-3.5" />
-              </button>
+          {commentImages.length > 0 && (
+            <div className="flex flex-wrap gap-3 pt-1">
+              {commentImages.map((img, i) => (
+                <div key={img.preview} className="relative">
+                  <img src={img.preview} alt={`Image ${i + 1}`} className="h-24 w-24 object-cover rounded-xl border border-border-gray" />
+                  <button onClick={() => removeCommentImage(i)} aria-label={`Remove image ${i + 1}`} className="absolute -top-2 -right-2 bg-dark-fill text-white rounded-full w-6 h-6 flex items-center justify-center hover:bg-off-black/85">
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
             </div>
           )}
-          <label className="inline-flex items-center gap-1.5 text-sm font-medium text-[#4600D6] hover:underline cursor-pointer">
-            <ImagePlus className="w-4 h-4" /> {commentImagePreview ? 'Use a different image' : 'Attach an image'}
-            <input ref={commentFileInputRef} type="file" accept="image/*" onChange={handleCommentFileSelect} className="hidden" />
-          </label>
+          {commentImages.length < MAX_COMMENT_IMAGES ? (
+            <label className="inline-flex items-center gap-1.5 text-sm font-medium text-[#4600D6] hover:underline cursor-pointer">
+              <ImagePlus className="w-4 h-4" /> {commentImages.length ? `Add another image (${commentImages.length} of ${MAX_COMMENT_IMAGES})` : 'Attach images'}
+              <input ref={commentFileInputRef} type="file" accept="image/*" multiple onChange={handleCommentFileSelect} className="hidden" />
+            </label>
+          ) : <p className="text-sm text-off-black/50">{MAX_COMMENT_IMAGES} images, the most a comment can carry.</p>}
         </ActionModal>
       )}
       {converting && (
@@ -1791,6 +1809,7 @@ Thank you!`
                               </div>
                               <div className="pt-2 border-t border-border-gray empty:hidden"><FeatureStar orderId={selectedOrder.id} /></div>
                             </StageCard>
+                            {stageProofs && <RevisionNotes proofs={stageProofs} open={notesOpen} onToggle={() => setNotesOpen(v => !v)} />}
                           </>
                         )}
 
@@ -2268,10 +2287,14 @@ Thank you!`
                         <div className="space-y-3 max-h-64 overflow-y-auto">
                           {orderComments.map(comment => (
                             <div key={comment.id} className="bg-white border border-border-gray rounded-md p-3 group">
-                              {comment.imageUrl && (
-                                <a href={comment.imageUrl} target="_blank" rel="noopener noreferrer">
-                                  <img src={comment.imageUrl} alt="Attachment" className="max-h-48 rounded-md mb-2 border border-border-gray hover:opacity-90 cursor-pointer" />
-                                </a>
+                              {commentImageList(comment).length > 0 && (
+                                <div className="flex flex-wrap gap-2 mb-2">
+                                  {commentImageList(comment).map((url, i) => (
+                                    <a key={url} href={url} target="_blank" rel="noopener noreferrer">
+                                      <img src={url} alt={`Attachment ${i + 1}`} className={`${commentImageList(comment).length > 1 ? 'max-h-28' : 'max-h-48'} rounded-md border border-border-gray hover:opacity-90 cursor-pointer`} />
+                                    </a>
+                                  ))}
+                                </div>
                               )}
                               {comment.text && <p className="text-body-sm text-off-black whitespace-pre-wrap"><Linkify text={comment.text} /></p>}
                               <div className="flex items-center justify-between mt-2">
