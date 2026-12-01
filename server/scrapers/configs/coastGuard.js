@@ -3,12 +3,20 @@
  * April, Saturday until 2023 and Sunday since. RunSignUp race 105215 for
  * 2022-2024 (event and result-set ids from the REST API; 368856 is the
  * wheelchair set and is excluded). 2025 and 2026 are only on Athlinks
- * (master 352527), whose search was down when this was written; add them as
- * an Athlinks yearOverride once verified. No date rule, every year pinned.
+ * (master 352527 "Coast Guard Marathon Weekend"): race 1106626 (eventDate
+ * 2025-03-08) and 1142966 (2026-04-11), read off
+ * alaska.athlinks.com/Events/Race/Api/Find?term=Coast%20Guard%20Marathon.
+ * Their courses include virtual, hand cycle and wheelchair versions of each
+ * distance, so courseMap keeps only the plain "Marathon" and "Half Marathon".
+ * No date rule, every year pinned.
  */
 export default {
   platform: 'runsignup',
   raceName: 'Coast Guard Marathon',
+  yearOverrides: {
+    2025: { platform: 'athlinks', masterEventId: 352527, eventIds: { 2025: 1106626 }, courseMap: { marathon: /^marathon$/i, half: /^half marathon$/i } },
+    2026: { platform: 'athlinks', masterEventId: 352527, eventIds: { 2026: 1142966 }, courseMap: { marathon: /^marathon$/i, half: /^half marathon$/i } },
+  },
   tag: 'CoastGuard',
   raceId: 105215,
   location: 'Elizabeth City, NC',

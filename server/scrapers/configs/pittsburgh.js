@@ -13,6 +13,12 @@
  *   225166 = UPMC Health Plan Pittsburgh Half Marathon
  *   225167 = KeyBank | UPMC Health Plan Pittsburgh BACK Half Marathon
  *
+ * Race Roster only holds the in-person races from 2025. Its 2023 event
+ * (vmp6zh6e7u6t4ry2, resultsType VIRTUAL, 12 marathon results) and 2024 event
+ * (5xqmgmgt9fmkx9dq, every sub-event "VIRTUAL ...") are the virtual races,
+ * and it lists no 2022 (relatedEvents of the 2025 event). The in-person
+ * 2022-2024 results are with another timer.
+ *
  * Race weekend falls in early May, but do not derive a date from a "first
  * Sunday of May" rule — every year needs a source naming the day.
  */

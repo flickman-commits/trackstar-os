@@ -1343,6 +1343,31 @@ export const CHIP_TIME_FIXTURES = [
     expectedBib: '2357',
     notes: 'Coast Guard 2024 Half (set 481131). Chip 2:20:07, clock 2:20:41. 8407s / 13.1 = 641.8 -> 10:42.',
   },
+  // Coast Guard 2025 and 2026 are only on Athlinks (yearOverrides). Athlinks
+  // prints one time, chip-ranked, and the overall pace.
+  {
+    platform: 'runsignup',
+    race: 'Coast Guard Marathon',
+    year: 2026,
+    runner: 'Adam Tombleson',
+    expectedChipTime: '3:43:11',
+    expectedChipPace: '8:31',
+    expectedBib: '4134',
+    notes: 'Coast Guard 2026 Marathon via Athlinks race 1142966 (course "Marathon"; the virtual, hand cycle and wheelchair courses are left out). 13391s / 26.2 = 511.1 -> 8:31. Page prints 8:31 min/mi.',
+    officialPage: { url: 'https://www.athlinks.com/event/352527/results/Event/1142966/Course/2697364/Bib/4134', shows: '3:43:11', readOn: '2026-12-01' },
+  },
+  {
+    platform: 'runsignup',
+    race: 'Coast Guard Marathon',
+    year: 2025,
+    runner: 'Melissa Smith',
+    expectedChipTime: '3:12:07',
+    expectedChipPace: '14:40',
+    expectedBib: '2230',
+    lookup: 'bib',
+    notes: 'Coast Guard 2025 HALF via Athlinks race 1106626 - pace over 13.1, not 26.2 (that would be 7:20). 11527s / 13.1 = 879.9 -> 14:40. Page prints 14:40 min/mi. Another Melissa Smith ran the full (bib 1375, 4:39:48), so the name search is rightly ambiguous and this checks the half through the bib.',
+    officialPage: { url: 'https://www.athlinks.com/event/352527/results/Event/1106626/Course/2583704/Bib/2230', shows: '3:12:07', readOn: '2026-12-01' },
+  },
   // ── Binational Race (RaceRoster, half marathon only) ─────────────────
   {
     platform: 'raceroster',
