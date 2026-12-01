@@ -43,7 +43,7 @@ export default async function handler(req, res) {
       const id = String(req.query?.id || '')
       if (!id) return res.status(400).json({ error: 'id is required' })
       await assertThreadAccess(user, id)
-      const t = await getThread(id, { userId: user.id, money: seesMoney(user) })
+      const t = await getThread(id, { userId: user.id, money: seesMoney(user), fees: !isOwnOnly(user) })
       if (!t) return res.status(404).json({ error: 'No such thread' })
       // peek=1: the page reading the next conversation ahead of the click. It was not opened, so it stays unread.
       const peek = req.query?.peek === '1'
@@ -110,7 +110,7 @@ export default async function handler(req, res) {
         await audit(`Merged ${out.merged} conversation${out.merged === 1 ? '' : 's'} into one`, { sourceIds: body.sourceIds })
         // Each draft that came over answered one email on its own; write one for the whole conversation.
         if (out.customerWroteLast) await draftThread(id).catch(err => console.warn(`[support/merge] draft ${id}: ${err.message}`))
-        return res.status(200).json(await getThread(id, { userId: user.id, money: seesMoney(user) }))
+        return res.status(200).json(await getThread(id, { userId: user.id, money: seesMoney(user), fees: !isOwnOnly(user) }))
       }
       case 'redraft': {
         const out = await draftThread(id, { instruction: String(body.instruction || ''), actor: user })
@@ -125,7 +125,7 @@ export default async function handler(req, res) {
       case 'linkOrder': {
         const out = await linkOrder(id, body.number, user, { confirmed: body.confirmed === true })
         await audit(`Linked order #${out.number} to a customer`, { number: out.number, orderEmail: out.orderEmail })
-        return res.status(200).json(await getThread(id, { userId: user.id, money: seesMoney(user) }))
+        return res.status(200).json(await getThread(id, { userId: user.id, money: seesMoney(user), fees: !isOwnOnly(user) }))
       }
       case 'notWaiting': {
         const out = await setNotWaiting(id, user)
@@ -135,7 +135,7 @@ export default async function handler(req, res) {
       case 'unlinkOrder': {
         const out = await unlinkOrder(id, body.number, user)
         await audit(`Unlinked order #${out.number}`, { number: out.number })
-        return res.status(200).json(await getThread(id, { userId: user.id, money: seesMoney(user) }))
+        return res.status(200).json(await getThread(id, { userId: user.id, money: seesMoney(user), fees: !isOwnOnly(user) }))
       }
       case 'unread': {
         await markUnread(id, user.id)

@@ -168,6 +168,8 @@ export interface CustomerOrder {
   mockups: Mockup[]
   /** Here only because a teammate linked it to this customer by number (they ordered under another email). */
   linked?: boolean
+  /** A custom order's design fee as it was when they ordered (server/domain/orders/designFee.js). Support only, never designers. from: 'order' is written on the order; 'history' is the fee the site showed that day. */
+  designFee?: { dollars: number; from: 'order' | 'history' } | null
   /** A replacement made in Artelo (never in Shopify): of the order numbered `of`. by: 'artelo' when Artelo made it (free), 'us' from New Artelo order. */
   replacement?: { of: string; stage: string; free: boolean; by: 'artelo' | 'us'; instructions: string | null }
 }

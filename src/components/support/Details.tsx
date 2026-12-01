@@ -133,6 +133,7 @@ function OrderCard({ o, onUnlink }: { o: CustomerOrder; onUnlink?: () => void })
           )}
           {o.replacement?.instructions && <div className="mt-0.5 text-[11px] text-off-black/55 line-clamp-2" title={o.replacement.instructions}>Note to Artelo: {o.replacement.instructions}</div>}
           {o.discountCodes.length > 0 && <div className="mt-0.5 text-[11px] text-yellow-900/70 truncate" title={o.discountCodes.join(', ')}>Code: {o.discountCodes.join(', ')}</div>}
+          {o.designFee && <div className="mt-0.5 text-[11px] text-off-black/60" title={o.designFee.from === 'order' ? 'The custom design fee when they ordered, saved on the order at checkout. Today\'s fee may differ.' : 'The custom design fee the site showed the day they ordered (from the fee\'s history). Today\'s fee may differ.'}>Design fee when ordered: ${o.designFee.dollars}</div>}
         </div>
         {o.items.length > 0 ? (
           <div className="space-y-2">

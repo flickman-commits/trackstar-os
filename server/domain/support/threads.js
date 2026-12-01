@@ -18,6 +18,7 @@ import { approvalUrl, shopifyAdminUrl, arteloOrderUrl, appBaseUrl } from '../../
 import { slackDm, slackTo, slackText } from '../../lib/slack.js'
 import { getProductInfo, loadProductCatalog } from '../../lib/productCatalog.js'
 import { listMockups } from './mockups.js'
+import { designFeeFor, feeTimeline } from '../orders/designFee.js'
 import { stripQuoted } from './mailbox.js'
 import { can } from '../../../api/_lib/roles.js'
 import { replyWindow } from './instagram.js'
@@ -196,7 +197,7 @@ export async function team() {
 
 /** One thread: messages, notes and events, the customer's orders and other threads. */
 /** `money` (admins only, api/_lib/money.js): keep what the customer spent; otherwise only the Big Spender flag goes out. */
-export async function getThread(id, { userId, money = false } = {}) {
+export async function getThread(id, { userId, money = false, fees = false } = {}) {
   const t = await prisma.supportThread.findUnique({
     where: { id },
     include: {
@@ -208,10 +209,10 @@ export async function getThread(id, { userId, money = false } = {}) {
     },
   })
   if (!t) return null
-  if (t.mergedIntoId && t.mergedIntoId !== id) return getThread(t.mergedIntoId, { userId, money })
+  if (t.mergedIntoId && t.mergedIntoId !== id) return getThread(t.mergedIntoId, { userId, money, fees })
   const linked = await linkedOrderNumbers(t)
   const [context, pastThreads, customerSince, customerCount] = await Promise.all([
-    customerContext(t.customerEmail, { linked }),
+    customerContext(t.customerEmail, { linked, fees }),
     t.customerEmail ? prisma.supportThread.findMany({
       where: { customerEmail: t.customerEmail, id: { not: t.id }, mergedIntoId: null },
       orderBy: { lastMessageAt: 'desc' }, take: 6,
@@ -536,7 +537,7 @@ function itemRow(o, catalog) {
  * rows Shopify did not return (Etsy, or an email that differs). Shopify
  * being down costs the live half, never the page.
  */
-export async function customerContext(email, { linked = [] } = {}) {
+export async function customerContext(email, { linked = [], fees = false } = {}) {
   const e = String(email || '').trim().toLowerCase()
   if (!e && !linked.length) return { orders: [], shopifyError: null }
 
@@ -628,6 +629,7 @@ export async function customerContext(email, { linked = [] } = {}) {
       lineItems: rows.length ? [] : (s.lineItems?.nodes || []).filter(li => !/add-?on/i.test(li.title)).map(li => ({ title: li.title, variant: li.variantTitle, quantity: li.quantity })),
       imported: rows.length > 0,
       ...fromRows(rows),
+      ...(fees ? { feeLines: s.lineItems?.nodes || [], isCustom: rows.some(r => r.trackstarOrderType === 'custom') || (s.lineItems?.nodes || []).some(li => /custom/i.test(li.title)) } : {}),
     })
   }
   for (const [key, rows] of byKey) {
@@ -650,9 +652,19 @@ export async function customerContext(email, { linked = [] } = {}) {
       lineItems: [],
       imported: true,
       ...fromRows(rows),
+      ...(fees && first.source === 'shopify' ? { feeLines: first.shopifyOrderData?.line_items || [], isCustom: rows.some(r => r.trackstarOrderType === 'custom') } : {}),
     })
   }
   orders.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+  // The design fee a custom order paid (orders/designFee.js): for Support only, so asked for by name.
+  if (fees) {
+    const timeline = orders.some(o => o.isCustom) ? await feeTimeline().catch(() => null) : null
+    for (const o of orders) {
+      if (o.isCustom) o.designFee = designFeeFor({ lineItems: o.feeLines, orderedAt: o.createdAt }, timeline)
+      delete o.feeLines
+      delete o.isCustom
+    }
+  }
   // Mark the ones that are here only because a teammate linked them, so the
   // panel can say so and offer to unlink. An order under their own email
   // needs no link, even if someone added one.
