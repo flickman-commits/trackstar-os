@@ -79,7 +79,8 @@ export function RatesEditor({ onSaved }: { onSaved: () => void }) {
  * Payouts: no month arrows and no rates editor (rates are on the Rates tab);
  * `onChanged` fires after a repeat is flipped, so the month's total follows.
  */
-export default function CustomCounter({ month: fixedMonth, onChanged }: { month?: string; onChanged?: () => void } = {}) {
+/** `userId`: one designer's customs only (their report, opened from their row in Finance > Payouts). */
+export default function CustomCounter({ month: fixedMonth, userId, onChanged }: { month?: string; userId?: string; onChanged?: () => void } = {}) {
   const [reloadKey, setReloadKey] = useState(0)
   const [ownMonth, setMonth] = useState(thisMonth)
   const month = fixedMonth || ownMonth
@@ -97,6 +98,7 @@ export default function CustomCounter({ month: fixedMonth, onChanged }: { month?
   }, [month, reloadKey])
 
   const atNow = month >= thisMonth()
+  const designers = data ? (userId ? data.designers.filter(d => d.userId === userId) : data.designers) : []
 
   // Flip one custom between repeat and new; back to automatic when it matches the automatic call.
   const toggleRepeat = async (o: Row) => {
@@ -127,7 +129,7 @@ export default function CustomCounter({ month: fixedMonth, onChanged }: { month?
 
         {data && (
           <>
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
+            {!userId && <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
               <div className="bg-white border border-border-gray rounded-lg p-4">
                 <div className="text-[10px] font-semibold uppercase tracking-wider text-off-black/40">Total</div>
                 <div className="text-3xl font-bold text-off-black mt-1">{data.total}</div>
@@ -140,12 +142,12 @@ export default function CustomCounter({ month: fixedMonth, onChanged }: { month?
                   <div className="text-sm font-semibold text-green-700 mt-0.5">{d.rateCents ? `${usd(d.payoutCents)} · ${usd(d.rateCents)} each${d.repeats ? `, ${d.repeats} repeat${d.repeats === 1 ? '' : 's'} at ${usd(d.repeatRateCents)}` : ''}` : 'Not paid per custom'}</div>
                 </div>
               ))}
-            </div>
+            </div>}
 
-            {!data.designers.length && <p className="text-sm text-off-black/50 py-10 text-center">No custom designs sent for review in {label(month)}.</p>}
+            {!designers.length && <p className="text-sm text-off-black/50 py-10 text-center">No custom designs sent for review in {label(month)}.</p>}
 
             <div className="space-y-5">
-              {data.designers.map(d => (
+              {designers.map(d => (
                 <section key={d.userId || 'none'} className="bg-white border border-border-gray rounded-lg shadow-sm overflow-hidden">
                   <div className="flex items-center gap-2.5 px-4 py-3 border-b border-border-gray bg-subtle-gray">
                     {d.userId && <Avatar user={{ id: d.userId, firstName: d.name, lastName: '' }} size={24} />}
@@ -196,7 +198,7 @@ export default function CustomCounter({ month: fixedMonth, onChanged }: { month?
                 </section>
               ))}
             </div>
-            {data.designers.some(d => d.orders.some(o => o.estimated)) && (
+            {designers.some(d => d.orders.some(o => o.estimated)) && (
               <p className="text-xs text-off-black/45 mt-4">* No proof on file (made before proofs, or by hand), so it is dated by when it was sent to production.</p>
             )}
           </>

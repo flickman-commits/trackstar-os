@@ -125,7 +125,8 @@ export default function PayoutsMonth() {
   const [busy, setBusy] = useState<string | null>(null)
   const [paying, setPaying] = useState<Unit | null>(null)
   const [open, setOpen] = useState<Set<string>>(new Set())
-  const [showCustoms, setShowCustoms] = useState(false)
+  // One designer's customs report, opened from their row.
+  const [customsFor, setCustomsFor] = useState<{ userId: string; name: string } | null>(null)
 
   const review = async (u: Unit, action: 'approve' | 'withdraw') => {
     const weeks = u.lines.filter(l => !l.paid && l.timesheetId && l.status === (action === 'approve' ? 'submitted' : 'approved'))
@@ -183,7 +184,8 @@ export default function PayoutsMonth() {
     </>
   )
   const unitRow = (u: Unit, name: React.ReactNode, sub = false) => (
-    <Row key={u.key} sub={sub} name={name} detail={u.detail} cents={u.cents} chip={<><UnitChip u={u} />{note(u)}</>} action={action(u)} />
+    <Row key={u.key} sub={sub} name={name} cents={u.cents} chip={<><UnitChip u={u} />{note(u)}</>} action={action(u)}
+      detail={u.kind === 'design' ? <>{u.detail}<button onClick={() => setCustomsFor({ userId: u.userId, name: u.name })} className="ml-2 inline-flex items-center gap-1 font-medium text-blue-600 hover:underline whitespace-nowrap"><FileText className="w-3.5 h-3.5" /> View custom report</button></> : u.detail} />
   )
   const raceRow = (r: MonthLine) => (
     <Row key={r.key} name={r.name} detail={r.detail} cents={r.amountCents}
@@ -239,7 +241,6 @@ export default function PayoutsMonth() {
               <div className="flex items-baseline justify-between px-4 py-1.5 bg-subtle-gray/60">
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-off-black/55">{label}</span>
                 <span className="inline-flex items-center gap-3">
-                  {k === 'design' && <button onClick={() => setShowCustoms(true)} className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-600 hover:underline"><FileText className="w-3.5 h-3.5" /> View report</button>}
                   <span className="text-xs font-semibold tabular-nums text-off-black/70">{usd(group.reduce((n, us) => n + us.reduce((m, u) => m + u.cents, 0), 0))}</span>
                 </span>
               </div>
@@ -267,11 +268,11 @@ export default function PayoutsMonth() {
         {races.length ? races.map(raceRow) : <p className="px-4 py-3 text-xs text-off-black/50">{data.racesError ? `Race partner payouts are left out: ${data.racesError}` : `No race payouts fall due in ${data.label}.`}</p>}
       </Section>
 
-      {showCustoms && (
-        <ActionModal icon={FileText} title="Customs report" sub={data.label} size="xl" onClose={() => setShowCustoms(false)}
-          description="Every custom this month by designer, new or repeat, with its rate. PDF downloads one designer's list to send to them."
-          footer={<button onClick={() => setShowCustoms(false)} className={modalPrimary}>Done</button>}>
-          <CustomCounter month={month} onChanged={load} />
+      {customsFor && (
+        <ActionModal icon={FileText} title={`${customsFor.name}'s customs`} sub={data.label} size="xl" onClose={() => setCustomsFor(null)}
+          description="Every custom this month, new or repeat, with its rate. PDF downloads it to send to them."
+          footer={<button onClick={() => setCustomsFor(null)} className={modalPrimary}>Done</button>}>
+          <CustomCounter month={month} userId={customsFor.userId} onChanged={load} />
         </ActionModal>
       )}
 
@@ -323,7 +324,7 @@ function Section({ title, total, blurb, right, children }: { title: string; tota
 }
 
 /** One line of the page: who, what for, how much, where it stands, what to do. Wraps on a phone. */
-function Row({ name, detail, cents, chip, action, sub = false }: { name: React.ReactNode; detail: string; cents: number | null | undefined; chip: React.ReactNode; action: React.ReactNode; sub?: boolean }) {
+function Row({ name, detail, cents, chip, action, sub = false }: { name: React.ReactNode; detail: React.ReactNode; cents: number | null | undefined; chip: React.ReactNode; action: React.ReactNode; sub?: boolean }) {
   return (
     <div className={`flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 border-b border-border-gray/60 last:border-0 text-xs ${sub ? 'bg-subtle-gray/30' : ''}`}>
       <span className={`w-44 shrink-0 ${sub ? 'pl-5 text-off-black/70' : 'font-medium'}`}>{name}</span>
