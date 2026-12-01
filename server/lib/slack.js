@@ -125,42 +125,12 @@ export async function slackUserId(email) {
 }
 
 /**
- * The channel id in what someone pasted: an id ("C0123ABCD") or a channel
- * link (".../archives/C0123ABCD"). Null when there is none.
- */
-export function slackChannelIdFrom(input) {
-  const s = String(input || '').trim()
-  const m = s.match(/archives\/([CG][A-Z0-9]{6,})/) || s.match(/^([CG][A-Z0-9]{6,})$/)
-  return m ? m[1] : null
-}
-
-/**
- * Is the bot in this channel? { ok, name } or { ok: false, error } with a
- * line a person can act on. A bot without the read scopes cannot tell, so
- * that is { ok: true, unchecked: true }.
- */
-export async function checkBotChannel(id) {
-  try {
-    const d = await slackApi('conversations.info', { channel: id })
-    if (d.channel?.is_member === false) return { ok: false, error: 'The TrackstarOS app is not in that channel yet. Add it from the channel\'s settings (Integrations > Add apps), then save again.' }
-    return { ok: true, name: d.channel?.name || null }
-  } catch (err) {
-    if (/channel_not_found/.test(err.message)) return { ok: false, error: 'The bot cannot see that channel. Add the TrackstarOS app to it (channel settings > Integrations > Add apps), then save again.' }
-    if (/missing_scope|not_allowed/.test(err.message)) return { ok: true, unchecked: true }
-    return { ok: false, error: 'Slack did not answer. Try again in a minute.' }
-  }
-}
-
-/**
- * DM a teammate: by the bot, in their own private channel when they have one
- * (User.slackChannelId), else to their Slack id or the one their email finds,
+ * DM a teammate: by the bot, to their Slack id or the one their email finds,
  * else their own webhook (SLACK_<FIRSTNAME>_DM_WEBHOOK_URL, the old way).
- * `user` is { slackChannelId?, slackId?, email?, firstName? }. Never throws.
+ * `user` is { slackId?, email?, firstName? }. Never throws.
  */
 export async function slackDm(user, message, { timeoutMs = 5000 } = {}) {
   if (!(await isConnectionOn('slack'))) return false
-  // Their own private channel first (a guest from another workspace has no DM we can open).
-  if (user?.slackChannelId && await postBot(user.slackChannelId, message, timeoutMs)) return true
   const id = user?.slackId || await slackUserId(user?.email)
   if (id && await postBot(id, message, timeoutMs)) return true
   return postWebhook(process.env[dmWebhookEnv(user?.firstName)], message, timeoutMs)

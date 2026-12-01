@@ -20,7 +20,6 @@
  * Slack: the admin sends a link, the person chooses their own.
  *
  */
-import { slackChannelIdFrom, checkBotChannel } from '../../../server/lib/slack.js'
 import crypto from 'crypto'
 import prisma from '../../_lib/prisma.js'
 import { splitRoles, rolesOf, capsFor, grantable } from '../../_lib/roles.js'
@@ -36,7 +35,7 @@ const MIN_PASSWORD = 10
 const PUBLIC_FIELDS = {
   id: true, email: true, firstName: true, lastName: true, role: true, extraRoles: true, extraCaps: true, deniedCaps: true, isActive: true,
   lastLoginAt: true, lastSeenAt: true, createdAt: true, inviteExpiresAt: true, passwordHash: true,
-  hourlyRateCents: true, customRateCents: true, customRepeatRateCents: true, slackChannelId: true,
+  hourlyRateCents: true, customRateCents: true, customRepeatRateCents: true,
 }
 
 /**
@@ -190,27 +189,6 @@ export default async function handler(req, res) {
           actor: admin,
         })
         return res.status(200).json({ user: await shape(user) })
-      }
-
-      if (action === 'slack-channel') {
-        // Where the bot's messages to them go (slack.js slackDm). Empty clears it.
-        const raw = String(body.channel || '').trim()
-        const channelId = raw ? slackChannelIdFrom(raw) : null
-        if (raw && !channelId) return res.status(400).json({ error: 'Paste the channel link (right-click the channel > Copy link) or its id, which starts with C.' })
-        let name = null
-        if (channelId) {
-          const check = await checkBotChannel(channelId)
-          if (!check.ok) return res.status(400).json({ error: check.error })
-          name = check.name
-        }
-        const user = await prisma.user.update({ where: { id: target.id }, data: { slackChannelId: channelId }, select: PUBLIC_FIELDS })
-        await recordAudit({
-          action: 'user.slack_channel',
-          summary: channelId ? `Set ${target.email}'s Slack channel to ${name ? `#${name}` : channelId}` : `Cleared ${target.email}'s Slack channel`,
-          detail: { userId: target.id, from: target.slackChannelId || null, to: channelId },
-          actor: admin,
-        })
-        return res.status(200).json({ user: await shape(user), channelName: name })
       }
 
       if (action === 'active') {

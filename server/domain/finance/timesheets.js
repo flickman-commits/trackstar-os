@@ -227,7 +227,7 @@ export async function listTimesheets({ status = null, userId = null, weekStart =
 /** Everyone whose role includes hours (for the admin's filters and the reminders). */
 export async function hourlyPeople() {
   const caps = await loadRoleCaps()
-  const users = await prisma.user.findMany({ where: { isActive: true }, select: { id: true, firstName: true, lastName: true, email: true, role: true, extraRoles: true, extraCaps: true, deniedCaps: true, hourlyRateCents: true, slackChannelId: true }, orderBy: { firstName: 'asc' } })
+  const users = await prisma.user.findMany({ where: { isActive: true }, select: { id: true, firstName: true, lastName: true, email: true, role: true, extraRoles: true, extraCaps: true, deniedCaps: true, hourlyRateCents: true }, orderBy: { firstName: 'asc' } })
   return users.filter(u => u.role === 'admin' ? false : (caps[u.role] || []).includes('hours'))
 }
 
