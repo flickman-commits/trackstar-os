@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
-import { Check, ChevronDown, ChevronLeft, ChevronRight, Send, Undo2 } from 'lucide-react'
+import { Check, ChevronDown, ChevronLeft, ChevronRight, FileText, Send, Undo2 } from 'lucide-react'
+import ActionModal from '@/components/ActionModal'
 import CustomCounter from '@/components/CustomCounter'
-import { btnPrimary, btnSecondary, btnGhost } from '@/lib/ui'
+import { btnPrimary, btnSecondary, btnGhost, modalPrimary } from '@/lib/ui'
 import { useCached, prefetch } from '@/lib/cached'
 import { financeApi, usd, dayLabel, todayET, monthLabel, shiftMonth } from '@/lib/financeApi'
 import type { MonthLine, MonthPayouts, PayoutMethod } from '@/types/finance'
@@ -237,7 +238,10 @@ export default function PayoutsMonth() {
             <div key={k} className="border-b border-border-gray last:border-0">
               <div className="flex items-baseline justify-between px-4 py-1.5 bg-subtle-gray/60">
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-off-black/55">{label}</span>
-                <span className="text-xs font-semibold tabular-nums text-off-black/70">{usd(group.reduce((n, us) => n + us.reduce((m, u) => m + u.cents, 0), 0))}</span>
+                <span className="inline-flex items-center gap-3">
+                  {k === 'design' && <button onClick={() => setShowCustoms(true)} className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-600 hover:underline"><FileText className="w-3.5 h-3.5" /> View report</button>}
+                  <span className="text-xs font-semibold tabular-nums text-off-black/70">{usd(group.reduce((n, us) => n + us.reduce((m, u) => m + u.cents, 0), 0))}</span>
+                </span>
               </div>
               {group.map(us => {
                 if (us.length === 1) return unitRow(us[0], us[0].name)
@@ -254,14 +258,6 @@ export default function PayoutsMonth() {
                   </div>
                 )
               })}
-              {k === 'design' && (
-                <div className="border-t border-border-gray/60">
-                  <button onClick={() => setShowCustoms(v => !v)} className="w-full flex items-center gap-1.5 px-4 py-2 text-[11px] text-off-black/60 hover:bg-subtle-gray">
-                    {showCustoms ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />} Every custom this month, with new or repeat
-                  </button>
-                  {showCustoms && <div className="px-4 pb-4"><CustomCounter month={month} onChanged={load} /></div>}
-                </div>
-              )}
             </div>
           )
         })}
@@ -270,6 +266,14 @@ export default function PayoutsMonth() {
       <Section title="Races" total={racesCents} blurb="Partner races whose revenue share falls due this month.">
         {races.length ? races.map(raceRow) : <p className="px-4 py-3 text-xs text-off-black/50">{data.racesError ? `Race partner payouts are left out: ${data.racesError}` : `No race payouts fall due in ${data.label}.`}</p>}
       </Section>
+
+      {showCustoms && (
+        <ActionModal icon={FileText} title="Customs report" sub={data.label} size="xl" onClose={() => setShowCustoms(false)}
+          description="Every custom this month by designer, new or repeat, with its rate. PDF downloads one designer's list to send to them."
+          footer={<button onClick={() => setShowCustoms(false)} className={modalPrimary}>Done</button>}>
+          <CustomCounter month={month} onChanged={load} />
+        </ActionModal>
+      )}
 
       {paying && (() => {
         const u = paying

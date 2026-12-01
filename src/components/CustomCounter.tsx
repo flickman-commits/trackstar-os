@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
-import { ChevronLeft, ChevronRight, Loader2, Zap } from 'lucide-react'
+import { toast } from 'sonner'
+import { ChevronLeft, ChevronRight, Download, Loader2, Zap } from 'lucide-react'
+import { downloadCustomStatement } from '@/lib/customStatementPdf'
 import { apiFetch } from '@/lib/api'
 import { Avatar } from '@/components/AssigneePicker'
 import { btnSecondary, inputBase, sectionCount } from '@/lib/ui'
@@ -150,6 +152,11 @@ export default function CustomCounter({ month: fixedMonth, onChanged }: { month?
                     <span className="font-semibold text-off-black">{d.name}</span>
                     <span className={sectionCount}>{d.count}</span>
                     {d.rateCents > 0 && <span className="ml-auto text-sm font-semibold text-green-700">{d.count - d.repeats} × {usd(d.rateCents)}{d.repeats ? ` + ${d.repeats} × ${usd(d.repeatRateCents)}` : ''} = {usd(d.payoutCents)}</span>}
+                    {d.rateCents > 0 && d.count > 0 && (
+                      <button onClick={() => downloadCustomStatement(d, label(month)).catch(() => toast.error('Could not make the PDF'))} className={`${btnSecondary} py-1 text-xs`} title={`A PDF of ${d.name.split(' ')[0]}'s customs for ${label(month)}, to send to them`}>
+                        <Download className="w-3.5 h-3.5" /> PDF
+                      </button>
+                    )}
                   </div>
                   <table className="w-full text-sm">
                     <thead className="text-[11px] font-semibold uppercase tracking-wider text-off-black/45">
