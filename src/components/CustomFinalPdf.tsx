@@ -210,12 +210,12 @@ export default function CustomFinalPdf({ orderId, displayOrderNumber, fileName, 
     <div className="space-y-2">
       <div className={`rounded-md border px-3 py-2.5 text-[13px] leading-snug ${send.state === 'blocked' ? 'border-red-200 bg-red-50 text-red-800' : 'border-amber-200 bg-amber-50 text-amber-800'}`}>
         <span className="font-semibold mr-1.5">{send.state === 'blocked' ? 'Artelo would not take it.' : send.state === 'support' ? 'Support conversation open.' : 'Held.'}</span>
-        {send.state === 'blocked' ? `${send.reason}.${send.next ? ' The tool tries again on its own.' : ''}` : send.state === 'support' ? <>Held from production while the customer's conversation is open. Do not send it yet: closing the conversation releases the print within 15 minutes.{heldConversation}</> : `Held${send.by ? ` by ${send.by}` : ''} ${clock(send.at)}. It does not go to production until someone sends it.`}
+        {send.state === 'blocked' ? `${send.reason}.${send.next ? ' The tool tries again on its own.' : ''}` : send.state === 'support' ? <>Held from production while the customer's conversation is open, in case they are asking for a change. Closing the conversation releases the print within 15 minutes, or send it anyway once you know it is right.{heldConversation}</> : `Held${send.by ? ` by ${send.by}` : ''} ${clock(send.at)}. It does not go to production until someone sends it.`}
       </div>
-      {/* Past an open conversation is an admin's call (sendNow refuses anyone else). */}
-      {(send.state !== 'support' || canAttach) && <button onClick={() => sendAction('send-now')} disabled={busy !== null} className="w-full inline-flex items-center justify-center gap-2 py-4 text-base rounded-md bg-green-600 text-white font-semibold hover:bg-green-700 disabled:opacity-50 transition-colors">
+      {/* Past an open conversation too: designers send anyway to close these out (Matt, 2026-12-01). */}
+      <button onClick={() => sendAction('send-now')} disabled={busy !== null} className="w-full inline-flex items-center justify-center gap-2 py-4 text-base rounded-md bg-green-600 text-white font-semibold hover:bg-green-700 disabled:opacity-50 transition-colors">
         {busy === 'send' ? <Loader2 className="w-5 h-5 animate-spin" /> : <Send className="w-5 h-5" />} {send.state === 'blocked' ? 'Try sending again' : send.state === 'support' ? 'Send anyway' : 'Send to production'}
-      </button>}
+      </button>
     </div>
   ))
 
