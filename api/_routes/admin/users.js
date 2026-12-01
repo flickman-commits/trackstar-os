@@ -24,6 +24,7 @@ import crypto from 'crypto'
 import prisma from '../../_lib/prisma.js'
 import { splitRoles, rolesOf, capsFor, grantable } from '../../_lib/roles.js'
 import { setCors, requireAdmin, bumpSessionVersion, buildSessionCookie, createSessionToken } from '../../_lib/auth.js'
+import { handOffOpen } from '../../../server/domain/support/routing.js'
 import {
   hashPassword, verifyPassword, normalizeEmail, isValidEmail, fullName, roleLabel,
   loadActiveUser, requireAdminRole, recordAudit,
@@ -198,6 +199,10 @@ export default async function handler(req, res) {
         }
         const user = await prisma.user.update({ where: { id: target.id }, data: { isActive }, select: PUBLIC_FIELDS })
         if (!isActive) await bumpSessionVersion(target.id)
+        // Their open Support conversations go to whoever routing picks, so none
+        // sit with someone no one sees. A failure here must not undo the
+        // deactivation; it is logged and the rest can be handed out by hand.
+        if (!isActive) await handOffOpen(target.id, { actor: admin }).catch(e => console.error('support hand-off on deactivate failed', e))
         await recordAudit({
           action: isActive ? 'user.reactivate' : 'user.deactivate',
           summary: `${isActive ? 'Reactivated' : 'Deactivated'} ${target.email}`,

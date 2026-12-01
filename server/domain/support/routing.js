@@ -139,6 +139,41 @@ export async function saveRouting(input, { applyToOpen = false, actor } = {}) {
   return { routing: rules, assigned }
 }
 
+/**
+ * Someone leaves (People > deactivate): the conversations still with them go
+ * to whoever the rules pick for that channel, or to nobody (All open) where a
+ * channel has no rule. Left alone they sat with a person no one sees: the
+ * header reads Unassigned, they are in no inbox, and handing out the
+ * unassigned skips them. Dani was switched off on Nov 21 with 14 open, and
+ * customers kept writing in them.
+ */
+export async function handOffOpen(userId, { actor } = {}) {
+  const threads = await prisma.supportThread.findMany({
+    where: { assigneeId: userId, status: { in: ['open', 'waiting', 'escalated'] }, mergedIntoId: null },
+    orderBy: { lastMessageAt: 'asc' },
+    select: { id: true, channel: true },
+  })
+  if (!threads.length) return { handedOff: 0 }
+  const leaver = (await prisma.user.findUnique({ where: { id: userId }, select: { firstName: true } }))?.firstName || 'They'
+  const by = [actor?.firstName, actor?.lastName].filter(Boolean).join(' ') || 'TrackstarOS'
+  const rules = await getRouting()
+  const peopleBy = {}
+  for (const c of CHANNELS) peopleBy[c] = rules[c].mode === 'none' ? [] : (await eligible(rules[c].people)).filter(p => p.userId !== userId)
+  const ids = [...new Set(Object.values(peopleBy).flat().map(p => p.userId))]
+  const names = Object.fromEntries((await prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, firstName: true } })).map(u => [u.id, u.firstName]))
+  const loads = await openLoads()
+  for (const t of threads) {
+    const people = peopleBy[t.channel] || []
+    const to = !people.length ? null : rules[t.channel].mode === 'person' ? people[0].userId : pickByShare(people, loads)
+    if (to) loads[to] = (loads[to] || 0) + 1
+    await prisma.$transaction([
+      prisma.supportThread.update({ where: { id: t.id }, data: { assigneeId: to } }),
+      prisma.supportNote.create({ data: { threadId: t.id, kind: 'event', body: `${by} ${to ? `handed this to ${names[to] || 'a teammate'}` : 'unassigned this'}: ${leaver} is no longer on the team`, authorId: actor?.id || null, authorName: by } }),
+    ])
+  }
+  return { handedOff: threads.length }
+}
+
 /** The old one-person setter, as a rule on both channels. */
 export async function setDefaultAssignee(userId, opts = {}) {
   const rule = userId ? { mode: 'person', people: [{ userId, weight: 1 }] } : emptyRule()
