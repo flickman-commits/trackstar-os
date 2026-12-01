@@ -36,6 +36,7 @@ function usedBy(ws: Workspace, id: string) {
 
 export default function SalesWorkspace() {
   const location = useLocation()
+  const navigate = useNavigate()
   const section: Section = location.pathname.endsWith('/sequences') ? 'sequences' : location.pathname.endsWith('/variables') ? 'variables' : 'templates'
   useDocumentHead({ title: `${section[0].toUpperCase()}${section.slice(1)} · Sales · Trackstar` })
   const [ws, setWs] = useState<Workspace | null>(null)
@@ -52,7 +53,7 @@ export default function SalesWorkspace() {
     <div className={pageShell}>
       <div className="px-3 md:px-5 w-full flex flex-col h-full">
         <PageHeader title="Sales" subtitle={tabs.find(t => t[0] === section)?.[1]} control={
-          <select value={tabs.find(t => t[0] === section)?.[2] || '/sales'} onChange={e => { window.location.assign(e.target.value) }} className="text-xs font-medium bg-white border border-border-gray rounded-full pl-3 pr-7 py-1.5 appearance-none">
+          <select value={tabs.find(t => t[0] === section)?.[2] || '/sales'} onChange={e => { navigate(e.target.value) }} className="text-xs font-medium bg-white border border-border-gray rounded-full pl-3 pr-7 py-1.5 appearance-none">
             {tabs.map(([key, label, to]) => <option key={key} value={to}>{label}</option>)}
           </select>
         } />

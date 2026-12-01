@@ -15,6 +15,7 @@ import { isCronRequest } from '../../_lib/auth.js'
 import { syncFromSheet } from '../../../server/domain/finance/sheetSync.js'
 import { refreshLive } from '../../../server/domain/finance/racePayouts.js'
 import { syncTrybe } from '../../../server/domain/finance/trybeSync.js'
+import { refreshRecent } from '../../../server/domain/finance/replacements.js'
 import { syncRacePayoutSheet } from '../../../server/domain/finance/racePayoutSheet.js'
 import { syncHourlyLaborSheet } from '../../../server/domain/finance/hourlyLaborSheet.js'
 import { syncCustomPayoutSheet } from '../../../server/domain/finance/customPayoutSheet.js'
@@ -30,8 +31,11 @@ export default async function handler(req, res) {
     const out = await syncFromSheet()
     out.trybe = trybe
     // The races second, and on their own: a Shopify or Attio hiccup must not fail the sheet sync.
-    try { out.races = await refreshLive({ maxAgeMinutes: 45 }) }
+    try { out.races = await refreshLive({ maxAgeMinutes: 45, freshDeals: true }) }
     catch (err) { console.warn('[cron/finance-sync] race payouts:', err?.message); out.races = { error: 'refresh failed' } }
+    // What Artelo billed for recent replacements, so the Replacements page never waits on Artelo.
+    try { await refreshRecent(); out.replacements = 'read' }
+    catch (err) { console.warn('[cron/finance-sync] replacements:', err?.message); out.replacements = { error: 'refresh failed' } }
     try { out.racesSheet = await syncRacePayoutSheet() }
     catch (err) { console.warn('[cron/finance-sync] race payouts sheet:', err?.message); out.racesSheet = { error: 'sheet write failed' } }
     try { out.laborSheet = await syncHourlyLaborSheet() }

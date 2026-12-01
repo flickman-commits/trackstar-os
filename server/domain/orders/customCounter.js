@@ -53,7 +53,17 @@ function sameDesign(a, b) {
   return [...small].every(w => big.has(w))
 }
 
-export async function customCounter(month) {
+/**
+ * Every custom, when its design first went out, and the team: what any
+ * month's count is worked out from. Finance asks for several months in one
+ * page (this month's payouts, the three before it for what is unpaid, the
+ * forecast), so one read is shared for a few seconds rather than made per
+ * month. The order's Shopify payload is about 4 KB a row and only its name
+ * is used, so the name alone is read.
+ */
+let shared = null
+const SHARE_MS = 10_000
+async function readBase() {
   // When each custom's design first went out: its first proof.
   const firsts = await prisma.$queryRaw`
     SELECT p."orderId" AS id, min(p."createdAt") AS first
@@ -61,22 +71,38 @@ export async function customCounter(month) {
     WHERE o."trackstarOrderType" = 'custom'
     GROUP BY p."orderId"`
   const firstProof = new Map(firsts.map(f => [f.id, new Date(f.first)]))
-
   const all = await prisma.order.findMany({
     where: { trackstarOrderType: 'custom' },
     select: {
       id: true, orderNumber: true, parentOrderNumber: true, lineItemIndex: true, runnerName: true, raceName: true, raceYear: true,
       customerName: true, isRushOrder: true, designStatus: true, designCompletedAt: true, designCompletedById: true, researchedAt: true,
-      assigneeId: true, designRepeat: true, shopifyOrderData: true,
+      assigneeId: true, designRepeat: true,
     },
   })
+  const names = await prisma.$queryRaw`
+    SELECT id, "shopifyOrderData"::jsonb->>'name' AS name FROM "Order"
+    WHERE "trackstarOrderType" = 'custom' AND "shopifyOrderData" IS NOT NULL`
+  const shopifyName = new Map(names.filter(n => n.name).map(n => [n.id, n.name]))
+  const users = await prisma.user.findMany({ select: { id: true, firstName: true, lastName: true, role: true, extraRoles: true, extraCaps: true, deniedCaps: true, customRateCents: true, customRepeatRateCents: true } })
+  return { firstProof, all, shopifyName, users }
+}
+function base() {
+  if (shared && Date.now() - shared.at < SHARE_MS) return shared.p
+  const p = readBase().catch(err => { if (shared?.p === p) shared = null; throw err })
+  shared = { at: Date.now(), p }
+  return p
+}
+/** After a save that changes the count (a repeat flag, a rate): the next read is a new one. */
+export function forgetCustomCounter() { shared = null }
+
+export async function customCounter(month) {
+  const { firstProof, all, shopifyName, users } = await base()
   const designedAt = o => firstProof.get(o.id)
     || (o.designStatus === 'sent_to_production' ? (o.designCompletedAt || o.researchedAt) : null)
 
   // Every custom designed before, oldest first, for the repeat check.
   const history = all.map(o => ({ id: o.id, at: designedAt(o), key: raceKey(o.raceName) })).filter(h => h.at).sort((a, b) => a.at - b.at)
 
-  const users = await prisma.user.findMany({ select: { id: true, firstName: true, lastName: true, role: true, extraRoles: true, extraCaps: true, deniedCaps: true, customRateCents: true, customRepeatRateCents: true } })
   const byId = new Map(users.map(u => [u.id, u]))
   const groups = new Map()
   for (const o of all) {
@@ -96,8 +122,7 @@ export async function customCounter(month) {
     const before = history.find(h => h.id !== o.id && h.at < at && sameDesign(h.key, key))
     const autoRepeat = Boolean(before)
     const repeat = o.designRepeat ?? autoRepeat
-    const sd = o.shopifyOrderData
-    const name = sd && typeof sd === 'object' && 'name' in sd ? String(sd.name) : `#${o.parentOrderNumber}`
+    const name = shopifyName.get(o.id) || `#${o.parentOrderNumber}`
     g.orders.push({
       id: o.id, orderNumber: o.orderNumber, display: name, item: o.lineItemIndex + 1,
       runnerName: o.runnerName, race: [o.raceName, o.raceYear].filter(Boolean).join(' '), customerName: o.customerName,
@@ -115,6 +140,7 @@ export async function customCounter(month) {
 
 /** Set (true/false) or clear (null, back to automatic) whether a custom is a repeat. */
 export async function setDesignRepeat(orderId, repeat) {
+  forgetCustomCounter()
   return prisma.order.update({ where: { id: String(orderId) }, data: { designRepeat: repeat === null ? null : Boolean(repeat) }, select: { id: true, designRepeat: true } })
 }
 
@@ -128,5 +154,6 @@ export async function customRates() {
 export async function setCustomRates(userId, { newCents, repeatCents }) {
   const ok = v => v === null || (Number.isInteger(v) && v >= 0 && v <= 100000)
   if (!ok(newCents) || !ok(repeatCents)) throw new Error('Rates are whole cents between $0 and $1,000')
+  forgetCustomCounter()
   return prisma.user.update({ where: { id: String(userId) }, data: { customRateCents: newCents, customRepeatRateCents: repeatCents }, select: { id: true } })
 }

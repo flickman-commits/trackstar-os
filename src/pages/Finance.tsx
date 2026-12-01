@@ -1,4 +1,4 @@
-import { Link, useLocation } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import PageHeader from '@/components/PageHeader'
 import { pageShell, segment, segmentGroup } from '@/lib/ui'
 import { useDocumentHead } from '@/lib/useDocumentHead'
@@ -27,6 +27,7 @@ const TABS: [Section, string, string][] = [
 
 export default function Finance() {
   const { pathname } = useLocation()
+  const navigate = useNavigate()
   const section: Section = (TABS.find(t => t[2] !== '/finance' && pathname.startsWith(t[2]))?.[0]) || 'overview'
   const label = TABS.find(t => t[0] === section)?.[1] || 'Overview'
   useDocumentHead({ title: `${label} · Finance · Trackstar` })
@@ -34,7 +35,7 @@ export default function Finance() {
     <div className={`${pageShell} !overflow-y-auto`}>
       <div className="px-3 md:px-5 w-full flex flex-col min-h-full">
         <PageHeader title="Finance" subtitle={label} control={
-          <select value={TABS.find(t => t[0] === section)?.[2] || '/finance'} onChange={e => { window.location.assign(e.target.value) }} className="text-xs font-medium bg-white border border-border-gray rounded-full pl-3 pr-7 py-1.5 appearance-none">
+          <select value={TABS.find(t => t[0] === section)?.[2] || '/finance'} onChange={e => { navigate(e.target.value) }} className="text-xs font-medium bg-white border border-border-gray rounded-full pl-3 pr-7 py-1.5 appearance-none">
             {TABS.map(([key, l, to]) => <option key={key} value={to}>{l}</option>)}
           </select>
         } />

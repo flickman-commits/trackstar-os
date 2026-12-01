@@ -88,9 +88,12 @@ export default function RunningTimer({ onOpen }: { onOpen?: () => void }) {
   }, [])
   useEffect(() => {
     load()
-    const id = window.setInterval(load, 60_000)
+    // Only while the tab is looked at, and once on coming back to it: a tab left open in the background asked every minute all day.
+    const id = window.setInterval(() => { if (document.visibilityState === 'visible') load() }, 60_000)
+    const onShow = () => { if (document.visibilityState === 'visible') load() }
+    document.addEventListener('visibilitychange', onShow)
     window.addEventListener(HOURS_CHANGED, load)
-    return () => { window.clearInterval(id); window.removeEventListener(HOURS_CHANGED, load) }
+    return () => { window.clearInterval(id); document.removeEventListener('visibilitychange', onShow); window.removeEventListener(HOURS_CHANGED, load) }
   }, [load])
   useEffect(() => {
     if (!running) return

@@ -53,6 +53,9 @@ const EMPTY: Record<string, string> = {
 }
 // Instagram DMs and email land in the database within seconds (webhook, and the mail sync every 5 minutes); this is how soon the page shows them. Each poll is a dozen queries, so not faster than this.
 const POLL_MS = 45_000
+// Conversations this tab has read, newest answer each: reopening one never waits. Bounded so a long day does not grow without end.
+const threadCopies = new Map<string, ThreadDetail>()
+const rememberLimit = 150
 
 const SHORTCUTS: [string, string][] = [
   ['j / k', 'Next and previous conversation'], ['r', 'Reply'], ['n', 'Add a note'], ['m', 'Insert a macro'],
@@ -179,10 +182,14 @@ export default function Support({ active = true }: { active?: boolean } = {}) {
     const t = window.setTimeout(() => loadInbox(), query ? 250 : 0)
     return () => window.clearTimeout(t)
   }, [loadInbox, query])
+  const wasActive = useRef(active)
   useEffect(() => {
-    if (!active) return
-    // Coming back to Support: catch up at once, then the usual interval.
-    loadInbox(true)
+    if (!active) { wasActive.current = false; return }
+    // Coming back to Support: catch up at once, then the usual interval. (Not on
+    // first open or a change of view: the effect above already asked, and asking
+    // twice sent every inbox read to the server two times.)
+    if (!wasActive.current) loadInbox(true)
+    wasActive.current = true
     const id = window.setInterval(() => { if (document.visibilityState === 'visible') loadInbox(true) }, POLL_MS)
     return () => window.clearInterval(id)
   }, [loadInbox, active])
@@ -201,9 +208,15 @@ export default function Support({ active = true }: { active?: boolean } = {}) {
   const openThread = useCallback(async (id: string) => {
     openingRef.current = id
     setSelectedId(id)
-    setThreadLoading(true)
+    // A conversation this tab has already read shows at once from its copy,
+    // and the server's answer (which waits on Shopify and Artelo) replaces it.
+    const copy = threadCopies.get(id)
+    if (copy) setThread(copy)
+    setThreadLoading(!copy)
     try {
       const t = await supportApi.thread(id)
+      threadCopies.set(id, t)
+      if (threadCopies.size > rememberLimit) threadCopies.delete(threadCopies.keys().next().value as string)
       if (openingRef.current !== id) return
       setThread(t)
       // Opening it read it; the row loses its dot without a round trip.
@@ -213,12 +226,23 @@ export default function Support({ active = true }: { active?: boolean } = {}) {
     finally { if (openingRef.current === id) setThreadLoading(false) }
   }, [])
 
+  // People work down the list: the conversation under the open one is read
+  // ahead (without marking it read), so the next click shows it at once.
+  useEffect(() => {
+    if (!thread || !inbox || !active) return
+    const at = inbox.threads.findIndex(r => r.id === thread.id)
+    const next = at >= 0 ? inbox.threads[at + 1] : null
+    if (!next || threadCopies.has(next.id)) return
+    const t = window.setTimeout(() => { supportApi.threadPeek(next.id).then(d => { if (!threadCopies.has(next.id)) threadCopies.set(next.id, d) }).catch(() => {}) }, 600)
+    return () => window.clearTimeout(t)
+  }, [thread?.id, inbox, active]) // eslint-disable-line react-hooks/exhaustive-deps
+
   const patchRow = (row: ThreadRow) => {
     setInbox(prev => prev ? { ...prev, threads: prev.threads.map(t => (t.id === row.id ? { ...t, ...row, unread: t.unread } : t)) } : prev)
     setThread(prev => (prev && prev.id === row.id ? { ...prev, ...row, unread: false } : prev))
   }
   // Only onto the same conversation: a refresh that lands after the person moved on is dropped.
-  const refreshThread = async (id: string) => { try { const t = await supportApi.thread(id); setThread(prev => (prev && prev.id === id ? t : prev)) } catch { /* the list refresh will catch up */ } }
+  const refreshThread = async (id: string) => { try { const t = await supportApi.thread(id); threadCopies.set(id, t); setThread(prev => (prev && prev.id === id ? t : prev)) } catch { /* the list refresh will catch up */ } }
 
   const run = async (fn: () => Promise<void>) => {
     setBusy(true)

@@ -11,6 +11,7 @@
  * Finance > Replacements shows a month: the count, the cost, by reason.
  * Money is integer cents.
  */
+import { inBackground } from '../../lib/background.js'
 import prisma from '../../db.js'
 import { call } from '../render/artelo.js'
 import { arteloOrderUrl } from '../../lib/links.js'
@@ -89,8 +90,13 @@ export async function refreshCost(row) {
   return prisma.replacement.update({ where: { id: row.id }, data })
 }
 
-/** Recent ones, read again: Artelo's bill settles in the days after an order. */
-async function refreshRecent() {
+/**
+ * Recent ones, read again: Artelo's bill settles in the days after an order.
+ * One Artelo call per replacement, so it never runs in front of the page:
+ * the hourly finance cron runs it, and opening the page starts it behind the
+ * response (the page shows what is stored and the next open has the rest).
+ */
+export async function refreshRecent() {
   const since = new Date(Date.now() - 21 * 86_400_000)
   const stale = new Date(Date.now() - 6 * 3_600_000)
   const rows = await prisma.replacement.findMany({
@@ -114,7 +120,7 @@ function startOfDayET(day) {
  */
 export async function monthReplacements(month) {
   if (!/^\d{4}-\d{2}$/.test(String(month || ''))) throw new ReplacementError('month must be YYYY-MM')
-  await refreshRecent().catch(err => console.warn('[replacements] refresh:', err.message))
+  inBackground(refreshRecent().catch(err => console.warn('[replacements] refresh:', err.message)))
   const [y, m] = month.split('-').map(Number)
   const next = m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`
   const rows = await prisma.replacement.findMany({

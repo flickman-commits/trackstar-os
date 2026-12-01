@@ -41,14 +41,20 @@ export default async function handler(req, res) {
       },
       select: {
         id: true, parentOrderNumber: true, lineItemIndex: true, status: true, createdAt: true, source: true,
-        runnerName: true, runnerNameOverride: true, raceName: true, raceNameOverride: true, customerName: true, customerEmail: true, productSize: true, shopifyOrderData: true,
+        runnerName: true, runnerNameOverride: true, raceName: true, raceNameOverride: true, customerName: true, customerEmail: true, productSize: true,
       },
     })
-    const others = rows
-      .filter(r => norm(r.runnerNameOverride || r.runnerName) === runner && norm(r.raceNameOverride || r.raceName) === race)
+    // Every order of the race year came back with its whole Shopify payload
+    // (about 4 KB each, a few thousand for a big race) to read one name off
+    // the few that match. The match is made first; the names of those few
+    // are read after.
+    const same = rows.filter(r => norm(r.runnerNameOverride || r.runnerName) === runner && norm(r.raceNameOverride || r.raceName) === race)
+    const named = same.length ? await prisma.order.findMany({ where: { id: { in: same.map(r => r.id) } }, select: { id: true, shopifyOrderData: true } }) : []
+    const shopifyName = new Map(named.map(n => [n.id, n.shopifyOrderData?.name]))
+    const others = same
       .map(r => ({
         id: r.id, parentOrderNumber: r.parentOrderNumber, lineItemIndex: r.lineItemIndex,
-        displayOrderNumber: String(r.shopifyOrderData?.name || r.parentOrderNumber).replace(/^#/, ''),
+        displayOrderNumber: String(shopifyName.get(r.id) || r.parentOrderNumber).replace(/^#/, ''),
         status: r.status, source: r.source, createdAt: r.createdAt, size: r.productSize,
         customerName: r.customerName || null, customerEmail: r.customerEmail || null,
         // The same buyer twice is a double order, not a surprise gift.

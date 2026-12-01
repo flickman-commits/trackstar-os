@@ -20,14 +20,24 @@ export async function overview({ period = 'today', now = new Date() } = {}) {
   const rules = await loadRules()
   const p = resolvePeriod(period, today)
   const trendFirst = addDays(p.last, -89)
-  const [rows, cmpRows, trendRows, syncInfo, money, races] = await Promise.all([
-    rowsBetween(p.first, p.last),
-    rowsBetween(p.compare.first, p.compare.last),
-    rowsBetween(trendFirst < p.first ? trendFirst : p.first, p.last),
+  // One read of the ledger for everything on the page (the period, the one it
+  // is compared with, the trend, and the pacing months back to this month a
+  // year ago), cut into spans here. It was nine reads.
+  const month = monthOf(p.last)
+  const prevMonth = shiftMonth(month, -1), lastYear = shiftMonth(month, -12)
+  const spans = {
+    rows: [p.first, p.last], cmp: [p.compare.first, p.compare.last], trend: [trendFirst < p.first ? trendFirst : p.first, p.last],
+    mtd: [firstOfMonth(p.last), p.last], prev: [`${prevMonth}-01`, lastOfMonth(`${prevMonth}-01`)], ly: [`${lastYear}-01`, lastOfMonth(`${lastYear}-01`)],
+  }
+  const lo = Object.values(spans).map(x => x[0]).sort()[0], hi = Object.values(spans).map(x => x[1]).sort().pop()
+  const [ledger, syncInfo, money, races] = await Promise.all([
+    rowsBetween(lo, hi),
     lastSync(),
     moneyNeeds({ today }),
     prisma.race.findMany({ where: { raceDate: { gte: new Date(`${trendFirst}T00:00:00Z`), lte: new Date(`${p.last}T23:59:59Z`) } }, select: { raceName: true, raceDate: true, year: true } }),
   ])
+  const cut = ([first, last]) => ledger.filter(r => r.day >= first && r.day <= last)
+  const rows = cut(spans.rows), cmpRows = cut(spans.cmp), trendRows = cut(spans.trend)
   const s = summarize(rows, rules)
   const c = summarize(cmpRows, rules)
   const trend = summarize(trendRows, rules)
@@ -53,14 +63,8 @@ export async function overview({ period = 'today', now = new Date() } = {}) {
   ].map(w => ({ ...w, pctOfRevenue: s.revenue ? (Math.abs(w.cents) / s.revenue) * 100 : null }))
 
   // Pacing: this month so far against last month (same days, and whole) and the same month last year.
-  const month = monthOf(p.last)
-  const prevMonth = shiftMonth(month, -1), lastYear = shiftMonth(month, -12)
   const dayNo = Number(p.last.slice(8, 10))
-  const [mtdRows, prevRows, lyRows] = await Promise.all([
-    rowsBetween(firstOfMonth(p.last), p.last),
-    rowsBetween(`${prevMonth}-01`, lastOfMonth(`${prevMonth}-01`)),
-    rowsBetween(`${lastYear}-01`, lastOfMonth(`${lastYear}-01`)),
-  ])
+  const mtdRows = cut(spans.mtd), prevRows = cut(spans.prev), lyRows = cut(spans.ly)
   const prevSameDays = prevRows.slice(0, Math.min(dayNo, prevRows.length))
   const pacing = {
     month, mtd: pick(summarize(mtdRows, rules), HEADLINE),

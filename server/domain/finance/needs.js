@@ -11,17 +11,15 @@
  *   text: the card in one line, for the MCP tool and anything that reads lines.
  */
 import prisma from '../../db.js'
+import { kept, dropKept } from '../../lib/kept.js'
 import { unpaidWeeks, unpaidMonths } from './payouts.js'
-import { listRacePayouts, RACE_PAYOUTS_CACHE } from './racePayouts.js'
+import { listRacePayouts } from './racePayouts.js'
 import { dayLabel, monthOf, payPeriodOf, lastOfMonth, monthLabel, addDays } from './periods.js'
 
 const RACE_SOON_DAYS = 7
 const usd = c => `$${(c / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 const hrs = m => `${(m / 60).toFixed(1).replace(/\.0$/, '')}h`
 const card = c => ({ key: c.key || `${c.kind}:${c.title}`, ...c, text: `${c.title}${c.detail ? `: ${c.detail}` : ''}${c.cents != null ? ` (${usd(c.cents)})` : ''}` })
-
-/** Gives up on a slow source (Attio) rather than hold the whole page. */
-const within = (p, ms, fallback) => Promise.race([p, new Promise(r => setTimeout(() => r(fallback), ms))])
 
 /**
  * The team's pay: hourly people are paid every two weeks, on the Monday after
@@ -60,17 +58,8 @@ async function teamPay(today) {
   return out
 }
 
-/**
- * The race list comes from Attio, which takes 20 seconds cold. The last good
- * list is kept (listRacePayouts saves it); the page reads it when Attio is
- * slow, and the slow call finishes in the background and refreshes it.
- */
-async function raceRows(today) {
-  const rows = await within(listRacePayouts({ today }).catch(() => null), 4000, null)
-  if (rows) return rows
-  const cached = await prisma.systemConfig.findUnique({ where: { key: RACE_PAYOUTS_CACHE } }).catch(() => null)
-  try { return cached ? JSON.parse(cached.value) : null } catch { return null }
-}
+/** The race list (kept ready, racePayouts.js wonRaceDeals); none when Attio is not connected. */
+const raceRows = today => listRacePayouts({ today }).catch(() => null)
 
 /** Race partners: their share is due 30 days after race day, once the sales window has closed. */
 async function racePay(today) {
@@ -145,7 +134,22 @@ async function wiseTrouble() {
   })]
 }
 
+/**
+ * The cards, kept ready (server/lib/kept.js): working them out reads every
+ * custom, three months of the ledger and the race list, and Overview opened
+ * on that each time. A copy up to a minute old is shown at once and replaced
+ * behind the response; any Finance save forgets it (api/_lib/finance.js
+ * body), so the next open after paying someone works them out again.
+ */
+const NEEDS_KEPT = 'finance_needs'
 export async function moneyNeeds({ today }) {
+  const make = () => computeNeeds({ today }).then(cards => ({ today, cards }))
+  const have = await kept(NEEDS_KEPT, 60_000, make)
+  return (have.today === today ? have : await kept(NEEDS_KEPT, 0, make, { fresh: true })).cards
+}
+export const forgetNeeds = () => dropKept(NEEDS_KEPT)
+
+async function computeNeeds({ today }) {
   const [submitted, team, races, monthly, wise] = await Promise.all([
     prisma.timesheet.findMany({ where: { status: 'submitted' }, select: { weekStart: true, user: { select: { firstName: true } } }, orderBy: { weekStart: 'asc' } }),
     teamPay(today), racePay(today), monthlyPay(today), wiseTrouble(),

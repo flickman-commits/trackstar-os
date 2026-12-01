@@ -4,6 +4,7 @@ import { toast } from 'sonner'
 import { AlertTriangle, ArrowRight, CalendarClock, CheckCircle2, ExternalLink, RefreshCw, X } from 'lucide-react'
 import { Bar, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis, CartesianGrid, ReferenceDot } from 'recharts'
 import { btnGhost, btnPrimary, btnSecondary, segment, segmentGroup } from '@/lib/ui'
+import { useCached } from '@/lib/cached'
 import { financeApi, usd, usdShort, pctText, xText, intText, dayLabel, SERIES } from '@/lib/financeApi'
 import type { Need, OverviewPayload, TrendDay, WaterfallLine } from '@/types/finance'
 import { card, DeltaPill, ErrorCard, Spark, Spinner, Tile } from './bits'
@@ -28,16 +29,12 @@ const PERIOD_KEY = 'finance.period'
 export default function Overview() {
   // Yesterday by default: the feeds land the next morning, so Today is empty until tomorrow.
   const [period, setPeriod] = useState<string>(() => { try { return localStorage.getItem(PERIOD_KEY) || 'yesterday' } catch { return 'yesterday' } })
-  const [data, setData] = useState<OverviewPayload | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [loading, setLoading] = useState(false)
+  const { data, error, loading: first, updating, reload } = useCached(['finance', 'overview', period], () => financeApi.overview(period), { keep: true })
+  const loading = first || updating
   const [syncing, setSyncing] = useState(false)
 
-  const load = useCallback(async (p: string) => {
-    setLoading(true)
-    try { setData(await financeApi.overview(p)); setError(null) } catch (e) { setError((e as Error).message) } finally { setLoading(false) }
-  }, [])
-  useEffect(() => { load(period); try { localStorage.setItem(PERIOD_KEY, period) } catch { /* private window */ } }, [period, load])
+  const load = useCallback(async (_p: string) => { await reload() }, [reload])
+  useEffect(() => { try { localStorage.setItem(PERIOD_KEY, period) } catch { /* private window */ } }, [period])
 
   const sync = async () => {
     setSyncing(true)

@@ -9,6 +9,10 @@ export const num = 'tabular-nums text-right'
 export function Spinner() {
   return <div className={`${card} p-8 flex justify-center`}><Loader2 className="w-4 h-4 animate-spin text-off-black/30" /></div>
 }
+/** Beside a heading while a saved copy is being checked against the server. */
+export function Updating({ on }: { on: boolean }) {
+  return on ? <span className="inline-flex items-center gap-1 text-[11px] text-off-black/40"><Loader2 className="w-3 h-3 animate-spin" /> Updating</span> : null
+}
 export function ErrorCard({ text }: { text: string }) {
   return <div className={`${card} p-4 text-sm text-red-700`}>{text}</div>
 }

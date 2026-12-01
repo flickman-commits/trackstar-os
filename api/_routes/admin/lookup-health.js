@@ -17,6 +17,7 @@
  * underneath, because the decision being made here is "which race do I go fix",
  * not "what happened at 09:32".
  */
+import { inBackground } from '../../../server/lib/background.js'
 import { setCors, requireAdmin, refuseCrossSiteGet } from '../../_lib/auth.js'
 import { requireAdminOnly } from '../../_lib/users.js'
 import { agentActor } from '../../_lib/agentToken.js'
@@ -50,6 +51,8 @@ const SUCCESS_OUTCOMES = new Set(['found', 'cached'])
  * visible rather than assumed.
  */
 const CATALOG_MAX_AGE_MS = 10 * 60 * 1000
+// Past this the snapshot is too old to show first: the open waits for the sync, as it always did.
+const CATALOG_WAIT_AGE_MS = 12 * 60 * 60 * 1000
 
 /** When the catalog snapshot was last written. */
 async function newestCatalogSync() {
@@ -171,13 +174,19 @@ export default async function handler(req, res) {
   // pressed the button. Failure here is not fatal: a stale number with a
   // visible timestamp beats an error page.
   let catalogSyncedAt = await newestCatalogSync()
-  if (!catalogSyncedAt || Date.now() - catalogSyncedAt.getTime() > CATALOG_MAX_AGE_MS) {
+  const age = catalogSyncedAt ? Date.now() - catalogSyncedAt.getTime() : Infinity
+  if (age > CATALOG_WAIT_AGE_MS) {
     try {
       await syncProductCatalog()
       catalogSyncedAt = await newestCatalogSync()
     } catch (error) {
       console.error('[lookup-health] catalog auto-sync failed:', error.message)
     }
+  } else if (age > CATALOG_MAX_AGE_MS) {
+    // Hours old at most: answer from it now (the page shows its time) and
+    // bring it up to date behind the response, so the next open has it. The
+    // seven-second sync used to sit in front of the page.
+    inBackground(syncProductCatalog().catch(error => console.error('[lookup-health] catalog auto-sync failed:', error.message)))
   }
 
   const [entries, health, catalog] = await Promise.all([

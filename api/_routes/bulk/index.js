@@ -27,7 +27,7 @@ import {
   nextNumber, dueDateFor, verifiedRaceDate, parseRunnerList, addRunners, readiness, researchPending,
   addressComplete, normalizeZip, FRAME_OPTIONS, SIZE_OPTIONS, isAllowedFileUrl,
 } from '../../../server/domain/bulk/bulkOrders.js'
-import { queueRunnerSend, queueReadyRunners, holdRunner, sendRunnerNow, notReadyReason, sendStateOf, BulkSendError } from '../../../server/domain/bulk/send.js'
+import { queueRunnerSend, queueReadyRunners, holdRunner, sendRunnerNow, notReadyReason, notReadyFrom, sendStateOf, BulkSendError } from '../../../server/domain/bulk/send.js'
 import { getCanonicalRaceName } from '../../../server/scrapers/index.js'
 import { defaultAssigneeFor } from '../../../server/domain/orders/assignment.js'
 import { sendPublicError } from '../../../server/lib/publicError.js'
@@ -74,7 +74,10 @@ async function loadOne(id) {
     prisma.order.findMany({ where: { bulkOrderId: id, bulkDnfAt: null }, orderBy: { lineItemIndex: 'asc' }, select: RUNNER_SELECT }),
     prisma.order.findMany({ where: { bulkOrderId: id, bulkDnfAt: { not: null } }, orderBy: { bulkDnfAt: 'desc' }, select: { id: true, orderNumber: true, runnerName: true, runnerNameOverride: true, bulkDnfAt: true, bulkDnfBy: true } }),
   ])
-  for (const r of runners) r.send = sendStateOf(r, await notReadyReason(r, bulk))
+  // Which runners have an approved render, in one read. Asking per runner, one after another, was a query for each of an order's 80 runners.
+  const needJob = runners.filter(r => !r.productionFileUrl).map(r => r.id)
+  const approved = new Set(needJob.length ? (await prisma.renderJob.findMany({ where: { orderId: { in: needJob }, status: 'done', review: 'approved' }, select: { orderId: true }, distinct: ['orderId'] })).map(j => j.orderId) : [])
+  for (const r of runners) r.send = sendStateOf(r, notReadyFrom(r, bulk, Boolean(r.productionFileUrl) || approved.has(r.id)))
   const ready = await readiness(bulk, runners)
   return {
     ...bulk,

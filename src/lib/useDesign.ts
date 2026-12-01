@@ -29,6 +29,9 @@ async function post(body: Record<string, unknown>) {
 
 export type Design = ReturnType<typeof useDesign>
 
+/** The design state last read for each order this tab has opened. */
+const seen = new Map<string, State>()
+
 /** Everything the design pieces read. Pass null for an order that has no automated print. */
 export function useDesign(orderId: string | null, canManage: boolean) {
   const [state, setState] = useState<State | null>(null)
@@ -47,11 +50,14 @@ export function useDesign(orderId: string | null, canManage: boolean) {
       const res = await apiFetch(`/api/render/jobs?orderId=${encodeURIComponent(orderId)}`)
       if (!res.ok) return
       const data = await res.json()
+      seen.set(orderId, data)
+      if (seen.size > 300) seen.delete(seen.keys().next().value as string)
       if (current.current === orderId) setState(data)
     } catch { /* leave what we have */ }
   }, [orderId])
 
-  useEffect(() => { setState(null); setErr(null); setViewing(null); load() }, [load])
+  // An order opened before shows its design at once from what was last read, and the read behind it brings it up to date. It used to blank and wait each time.
+  useEffect(() => { setState(orderId ? seen.get(orderId) ?? null : null); setErr(null); setViewing(null); load() }, [load]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // An earlier version shown in place of the current one, to see what changed. Null = the current one.
   const [viewing, setViewing] = useState<Job | null>(null)

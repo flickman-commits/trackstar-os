@@ -7,6 +7,10 @@
  * edit, a reply being written, the Sales queue).
  */
 import { toast } from 'sonner'
+import { markStale } from '@/lib/cached'
+
+/** A save in one panel that changes what another shows. */
+const ALSO: Record<string, string[]> = { hours: ['finance'], orders: ['finance', 'admin'], support: ['orders'] }
 
 let toldSignedOut = false
 
@@ -25,6 +29,11 @@ export async function apiFetch(url: string | URL, init?: RequestInit): Promise<R
   const method = String(init?.method || 'GET').toUpperCase()
   if (method !== 'GET' && method !== 'HEAD') lastWriteAt = Date.now()
   const response = await fetch(url, { ...init, credentials: 'include' })
+  // A save went through: the panel's saved copies (src/lib/cached.ts) are from before it.
+  if (method !== 'GET' && method !== 'HEAD' && response.ok) {
+    const panel = /\/api\/([a-z-]+)/.exec(String(url))?.[1]
+    if (panel) for (const k of [panel, ...(ALSO[panel] || [])]) markStale(k)
+  }
   if (response.status === 401 && !toldSignedOut) {
     // Session expired or ended (signed out elsewhere, password changed). Say so
     // and let them copy anything unsaved before Reload shows the sign-in.

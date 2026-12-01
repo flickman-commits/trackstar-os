@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { Plus, RotateCcw, Trash2 } from 'lucide-react'
 import { Bar, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis, CartesianGrid } from 'recharts'
 import { btnGhost, btnPrimary, btnSecondary, inputBase, segment, segmentGroup } from '@/lib/ui'
+import { useCached } from '@/lib/cached'
 import { financeApi, usd, usdShort, intText, dayLabel, SERIES } from '@/lib/financeApi'
 import type { Bank, FixedCost, ForecastDriver, ForecastPayload, ForecastScenario, ForecastWeek } from '@/types/finance'
 import { card, ErrorCard, Spinner, Stat, tableHead, num } from './bits'
@@ -19,14 +20,9 @@ const toCents = (s: string) => (s.trim() === '' ? null : Math.round(Number(s.rep
 
 export default function Forecast() {
   const [scenario, setScenario] = useState<ForecastScenario>('base')
-  const [data, setData] = useState<ForecastPayload | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const { data, error, setData } = useCached(['finance', 'forecast', scenario], () => financeApi.forecast(scenario), { staleMs: 5 * 60_000 })
   const [busy, setBusy] = useState(false)
 
-  const load = useCallback(async () => {
-    try { setData(await financeApi.forecast(scenario)); setError(null) } catch (e) { setError((e as Error).message) }
-  }, [scenario])
-  useEffect(() => { setData(null); load() }, [load])
 
   /** Save something and take the forecast the server sends back. */
   const save = async (body: Record<string, unknown>, ok?: string) => {

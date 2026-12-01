@@ -72,6 +72,8 @@ export const supportApi = {
   instagramDisconnect: () => post<{ success: boolean }>('/api/support/instagram', { action: 'disconnect' }),
   inbox: (view: InboxView, sort: InboxSort, q = '') => request<InboxPayload>(`/api/support/threads?view=${encodeURIComponent(view)}&sort=${sort}&q=${encodeURIComponent(q)}`),
   thread: (id: string) => request<ThreadDetail>(`/api/support/thread?id=${encodeURIComponent(id)}`),
+  /** Read ahead: the same answer, without marking the conversation read. */
+  threadPeek: (id: string) => request<ThreadDetail>(`/api/support/thread?id=${encodeURIComponent(id)}&peek=1`),
   assign: (id: string, assigneeId: string | null) => act<ThreadRow>(id, 'assign', { assigneeId }),
   setStatus: (id: string, status: ThreadStatus, restore = false) => act<ThreadRow>(id, 'status', { status, ...(restore ? { restore: true } : {}) }),
   snooze: (id: string, until: string | null) => act<ThreadRow>(id, 'snooze', { until }),

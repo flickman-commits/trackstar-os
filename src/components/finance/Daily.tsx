@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import { ChevronLeft, ChevronRight, ExternalLink, PencilLine, RefreshCw, X } from 'lucide-react'
 import ActionModal from '@/components/ActionModal'
 import { btnGhost, btnSecondary, inputBase, modalPrimary, segment, segmentGroup } from '@/lib/ui'
-import { financeApi, usd, pctText, xText, intText, dayLabel, monthLabel, shiftMonth, todayET } from '@/lib/financeApi'
-import type { DailyPayload, DayInput, DayRow, Totals } from '@/types/finance'
+import { useCached, prefetch } from '@/lib/cached'
+import { financeApi, usd, pctText, xText, intText, dayLabel, monthLabel, shiftMonth, todayET, staleFor, nearMonths } from '@/lib/financeApi'
+import type { DayInput, DayRow, Totals } from '@/types/finance'
 import { card, ErrorCard, Spinner, tableHead, num } from './bits'
 
 type View = 'scoreboard' | 'levers'
@@ -66,15 +67,12 @@ export default function Daily() {
   const [params, setParams] = useSearchParams()
   const month = params.get('month') || todayET().slice(0, 7)
   const [view, setView] = useState<View>('scoreboard')
-  const [data, setData] = useState<DailyPayload | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const { data, error, reload: load } = useCached(['finance', 'daily', month], () => financeApi.daily(month), { staleMs: staleFor(month) })
   const [syncing, setSyncing] = useState(false)
   const [openDay, setOpenDay] = useState<string | null>(null)
 
-  const load = useCallback(async () => {
-    try { setData(await financeApi.daily(month)); setError(null) } catch (e) { setError((e as Error).message) }
-  }, [month])
-  useEffect(() => { setData(null); load() }, [load])
+  // The month either side, read ahead, so stepping to it shows at once.
+  useEffect(() => { for (const m of nearMonths(month)) prefetch(['finance', 'daily', m], () => financeApi.daily(m), staleFor(m)) }, [month])
   const setMonth = (m: string) => setParams(p => { const n = new URLSearchParams(p); n.set('month', m); return n })
   const sync = async (all = false) => {
     setSyncing(true)

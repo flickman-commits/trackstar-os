@@ -3,8 +3,9 @@ import { toast } from 'sonner'
 import { Check, Copy, ExternalLink, FileText, Mail, PencilLine, RefreshCw, Send, Undo2 } from 'lucide-react'
 import ActionModal from '@/components/ActionModal'
 import { btnPrimary, btnSecondary, btnGhost, modalInput, modalPrimary, modalCancel } from '@/lib/ui'
+import { useCached } from '@/lib/cached'
 import { financeApi, usd, dayLabel } from '@/lib/financeApi'
-import type { RacePayout, RacePayoutsPayload } from '@/types/finance'
+import type { RacePayout } from '@/types/finance'
 import { card, ErrorCard, Spinner, Stat, tableHead, num } from './bits'
 
 /**
@@ -28,8 +29,7 @@ const pulledLabel = (iso: string) => {
 const needsRefresh = (r: RacePayout) => r.status === 'pending' && !!r.window && !r.final && r.window.start <= new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
   && (!r.sales || Date.now() - new Date(r.sales.computedAt).getTime() > STALE_MS)
 export default function RacePayouts() {
-  const [data, setData] = useState<RacePayoutsPayload | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const { data, error, reload: load } = useCached(['finance', 'race-payouts'], () => financeApi.racePayouts())
   const [busy, setBusy] = useState<string | null>(null)
   const [open, setOpen] = useState<RacePayout | null>(null)
   const [paying, setPaying] = useState<RacePayout | null>(null)
@@ -37,7 +37,6 @@ export default function RacePayouts() {
   const [emailing, setEmailing] = useState<RacePayout | null>(null)
   const [refreshing, setRefreshing] = useState(false)
   const refreshedOnce = useRef(false)
-  const load = useCallback(async () => { try { setData(await financeApi.racePayouts()); setError(null) } catch (e) { setError((e as Error).message) } }, [])
   const refreshLive = useCallback(async (quiet: boolean) => {
     setRefreshing(true)
     try {
@@ -46,7 +45,6 @@ export default function RacePayouts() {
       await load()
     } catch (e) { if (!quiet) toast.error((e as Error).message) } finally { setRefreshing(false) }
   }, [load])
-  useEffect(() => { load() }, [load])
   // Opened on stale numbers for a race still selling: show what we have, then bring it up to date.
   useEffect(() => {
     if (!data || refreshedOnce.current) return

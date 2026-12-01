@@ -45,8 +45,10 @@ export default async function handler(req, res) {
       await assertThreadAccess(user, id)
       const t = await getThread(id, { userId: user.id, money: seesMoney(user) })
       if (!t) return res.status(404).json({ error: 'No such thread' })
-      await markRead(id, user.id)
-      return res.status(200).json({ ...(isOwnOnly(user) ? await narrowThreadForOwn(t, user.id, { all: user.leadsCustoms }) : t), unread: false })
+      // peek=1: the page reading the next conversation ahead of the click. It was not opened, so it stays unread.
+      const peek = req.query?.peek === '1'
+      if (!peek) await markRead(id, user.id)
+      return res.status(200).json({ ...(isOwnOnly(user) ? await narrowThreadForOwn(t, user.id, { all: user.leadsCustoms }) : t), ...(peek ? {} : { unread: false }) })
     }
 
     if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' })

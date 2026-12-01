@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, Plus, Trash2, Undo2, X } from 'lucide-react'
 import ActionModal from '@/components/ActionModal'
 import { useConfirm } from '@/components/useConfirm'
 import { Avatar } from '@/components/AssigneePicker'
 import { btnPrimary, btnSecondary, btnGhost, modalInput, modalPrimary, modalCancel, segment, segmentGroup } from '@/lib/ui'
+import { useCached, prefetch } from '@/lib/cached'
 import { financeApi, usd, hoursText, dayLabel, addDays, mondayOf, todayET } from '@/lib/financeApi'
 import type { Person, Timesheet } from '@/types/finance'
 import { card, ErrorCard, Spinner, StatusChip, tableHead, num } from './bits'
@@ -32,18 +33,15 @@ export default function Timesheets() {
   const thisWeek = mondayOf(todayET())
   const [week, setWeek] = useState(thisWeek)
   const [tab, setTab] = useState<Tab>('in_progress')
-  const [data, setData] = useState<{ timesheets: Timesheet[]; people: Person[] } | null>(null)
-  const [error, setError] = useState<string | null>(null)
   const [open, setOpen] = useState<Set<string>>(new Set())
   const { confirm, modal: confirmModal } = useConfirm()
   const [reject, setReject] = useState<Timesheet | null>(null)
   const [adding, setAdding] = useState<Timesheet | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
 
-  const load = useCallback(async () => {
-    try { setData(await financeApi.timesheetsWeek(week)); setError(null) } catch (e) { setError((e as Error).message) }
-  }, [week])
-  useEffect(() => { setData(null); load() }, [load])
+  const { data, error, reload: load } = useCached(['finance', 'timesheets', week], () => financeApi.timesheetsWeek(week))
+  // The week either side, read ahead.
+  useEffect(() => { for (const w of [addDays(week, -7), addDays(week, 7)]) prefetch(['finance', 'timesheets', w], () => financeApi.timesheetsWeek(w)) }, [week])
 
   // Every week this week, plus everyone with Hours who has not started one.
   const rows = useMemo(() => {

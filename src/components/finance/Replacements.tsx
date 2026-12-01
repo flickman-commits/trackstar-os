@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
 import { ChevronLeft, ChevronRight, ExternalLink } from 'lucide-react'
 import { btnGhost, btnSecondary } from '@/lib/ui'
-import { financeApi, usd, todayET, type ReplacementsPayload, type ReplacementRow } from '@/lib/financeApi'
+import { useCached } from '@/lib/cached'
+import { financeApi, usd, todayET, type ReplacementRow } from '@/lib/financeApi'
 import { card, ErrorCard, Spinner, tableHead, num } from './bits'
 
 /** "2026-11" -> "November 2026" */
@@ -21,14 +22,9 @@ const what = (r: ReplacementRow) => r.items.map(i => `${i.kind === 'frame' ? 'Fr
 export default function Replacements() {
   const thisMonth = todayET().slice(0, 7)
   const [month, setMonth] = useState(thisMonth)
-  const [data, setData] = useState<ReplacementsPayload | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const { data, error, reload: load } = useCached(['finance', 'replacements', month], () => financeApi.replacements(month))
   const [busy, setBusy] = useState<string | null>(null)
 
-  const load = useCallback(async () => {
-    try { setData(await financeApi.replacements(month)); setError(null) } catch (e) { setError((e as Error).message) }
-  }, [month])
-  useEffect(() => { setData(null); load() }, [load])
 
   const update = async (r: ReplacementRow, body: { reason?: string; reimbursed?: boolean }) => {
     setBusy(r.id)

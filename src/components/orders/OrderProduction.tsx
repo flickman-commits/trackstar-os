@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCached } from '@/lib/cached'
 import { Loader2, Truck, ArrowUpRight } from 'lucide-react'
 import { apiFetch } from '@/lib/api'
 import { chip, chipTone } from '@/lib/ui'
@@ -32,18 +32,11 @@ function stageTone(stage: string | null): keyof typeof chipTone {
 }
 
 export default function OrderProduction({ orderId }: { orderId: string }) {
-  const [data, setData] = useState<Status | null>(null)
-  const [failed, setFailed] = useState(false)
-
-  useEffect(() => {
-    let live = true
-    setData(null); setFailed(false)
-    apiFetch(`/api/orders/production?orderId=${encodeURIComponent(orderId)}`)
-      .then(r => (r.ok ? r.json() : Promise.reject()))
-      .then(d => { if (live) setData(d) })
-      .catch(() => { if (live) setFailed(true) })
-    return () => { live = false }
-  }, [orderId])
+  // Read live from Artelo and Shopify, which takes a moment: an order opened before shows what was last read at once and is checked again behind it.
+  const { data, error } = useCached<Status>(['order-read', 'production', orderId],
+    () => apiFetch(`/api/orders/production?orderId=${encodeURIComponent(orderId)}`).then(r => (r.ok ? r.json() : Promise.reject(new Error('failed')))),
+    { staleMs: 60_000 })
+  const failed = Boolean(error)
 
   return (
     <div>

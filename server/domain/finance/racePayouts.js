@@ -25,6 +25,7 @@
  */
 import prisma from '../../db.js'
 import { loadDeals, getDeal, patchDeal, isAttioConfigured } from '../sales/attio.js'
+import { kept, putKept } from '../../lib/kept.js'
 import { shopifyFetch } from '../../services/shopifyAuth.js'
 import { getCanonicalRaceName } from '../../scrapers/index.js'
 import { addDays, daysBetween, isValidDay, todayET, dayLabel } from './periods.js'
@@ -100,19 +101,39 @@ function view(deal, state, today) {
   }
 }
 
+/**
+ * The won race deals. Attio takes about 20 seconds to read cold (every deal,
+ * company and person in the workspace), and Payouts used to wait on it each
+ * time it opened. The list is kept ready instead (server/lib/kept.js): a
+ * page gets the stored list at once, and one older than ten minutes is read
+ * again behind the response. The hourly finance cron reads it fresh. What
+ * changes minute to minute (sales, sent, paid) is our own state, read live.
+ */
+const DEALS_KEPT = 'finance_race_deals'
+const readWonDeals = async () => (await loadDeals()).filter(d => d.motion === 'Race' && d.stage === 'Won')
+export const wonRaceDeals = ({ fresh = false } = {}) => kept(DEALS_KEPT, 10 * 60_000, readWonDeals, { fresh })
+/** A deal just read from Attio after a save: put it in the kept list so the page shows the change at once. */
+async function rememberDeal(deal) {
+  if (!deal?.id) return
+  try {
+    const list = await wonRaceDeals()
+    const won = deal.motion === 'Race' && deal.stage === 'Won'
+    const next = list.filter(d => d.id !== deal.id)
+    if (won) next.push(deal)
+    await putKept(DEALS_KEPT, next)
+  } catch (err) { console.warn('[race payouts] could not update the kept deals:', err?.message) }
+}
+
 /** Every won race deal, soonest due first, with its state. */
 export async function listRacePayouts({ today = todayET() } = {}) {
   if (!isAttioConfigured()) throw new RacePayoutError('Attio is not connected, and the deals live there.', 503)
-  const deals = (await loadDeals()).filter(d => d.motion === 'Race' && d.stage === 'Won')
+  const deals = await wonRaceDeals()
   const state = await loadState(deals.map(d => d.id))
   const rows = deals.map(d => view(d, state[d.id], today))
   const order = r => (r.status === 'paid' ? 3 : r.status === 'sent' ? 2 : r.dueDate ? (r.dueDate <= today ? 0 : 1) : 1)
   rows.sort((a, b) => order(a) - order(b) || String(a.dueDate || '9999').localeCompare(String(b.dueDate || '9999')))
-  // The Finance overview reads this copy: Attio takes 20 seconds cold (finance/needs.js).
-  await prisma.systemConfig.upsert({ where: { key: RACE_PAYOUTS_CACHE }, update: { value: JSON.stringify(rows) }, create: { key: RACE_PAYOUTS_CACHE, value: JSON.stringify(rows) } }).catch(() => {})
   return rows
 }
-export const RACE_PAYOUTS_CACHE = 'finance_race_payouts_cache'
 
 /** The Shopify products that are this race's prints. */
 async function productsFor(deal) {
@@ -261,9 +282,10 @@ const isFinal = (sales, window) => !!sales?.computedAt && new Date(sales.compute
  * costs one pass, not one per race. Runs from the finance-sync cron and when
  * the Races tab opens on stale numbers.
  */
-export async function refreshLive({ today = todayET(), maxAgeMinutes = 30 } = {}) {
+export async function refreshLive({ today = todayET(), maxAgeMinutes = 30, freshDeals = false } = {}) {
   if (!isAttioConfigured()) return { refreshed: 0, failed: [], skipped: 'Attio is not connected' }
-  const deals = (await loadDeals()).filter(d => d.motion === 'Race' && d.stage === 'Won')
+  // The cron's hourly pass is the one that reads Attio fresh; a person's Refresh uses the kept list.
+  const deals = await wonRaceDeals({ fresh: freshDeals })
   const state = await loadState(deals.map(d => d.id))
   const cutoff = Date.now() - maxAgeMinutes * 60_000
   const due = []
@@ -389,6 +411,7 @@ export async function setRaceTerms(dealId, { structure, pct, perOrder }, { today
     throw err
   }
   const fresh = await getDeal(dealId, { fresh: true })
+  await rememberDeal(fresh)
   const prev = (await loadState([dealId]))[dealId]
   const state = prev?.sales ? await saveState(dealId, { ...prev, termsUsed: termsFor(fresh) }) : prev
   return view(fresh, state, today)

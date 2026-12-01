@@ -82,6 +82,10 @@ export const addDays = (d: string, n: number) => parseDay(d).getTime() + n * 864
 export const todayET = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
 export const mondayOf = (d: string) => { const dow = parseDay(d).getUTCDay(); return addDays(d, dow === 0 ? -6 : 1 - dow) }
 export const shiftMonth = (month: string, by: number) => { const [y, m] = month.split('-').map(Number); const d = new Date(Date.UTC(y, m - 1 + by, 1)); return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}` }
+/** How long a month's saved copy counts as current: this month changes through the day, an earlier one rarely (and a save marks it stale anyway). */
+export const staleFor = (month: string) => (month < todayET().slice(0, 7) ? 10 * 60_000 : 30_000)
+/** The months either side of one, as far as this month. */
+export const nearMonths = (month: string) => [shiftMonth(month, -1), shiftMonth(month, 1)].filter(m => m <= todayET().slice(0, 7))
 
 /** The chart series, in the validated order (dataviz reference palette, light). */
 export const SERIES = { cogs: '#2a78d6', adSpend: '#eb6834', designerFee: '#9b6fd0', racePayouts: '#d4527e', cm: '#1baf7a', revenue: '#eda100', muted: '#9a9a9a' }

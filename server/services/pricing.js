@@ -203,11 +203,14 @@ export async function buildPricingGrid({ quantity = 1, shippingDestination = 'US
     throw new Error('No retail prices came back from Shopify, so the grid would be empty. Check the catalog read.')
   }
 
-  const rows = []
+  // Every cell asks Artelo for its cost. They are asked together (the grid is
+  // about eight cells) and kept in grid order: one after another, the page
+  // waited eight Artelo answers in a row every time the quantity changed.
+  const cells = []
+  for (const size of SIZES) for (const column of COLUMNS) if (retail[`${size.label}|${column.id}`]) cells.push({ size, column })
 
-  for (const size of SIZES) {
-    for (const column of COLUMNS) {
-      if (!retail[`${size.label}|${column.id}`]) continue
+  return Promise.all(cells.map(async ({ size, column }) => {
+      const rows = []
       const frameStyle = column.id === 'Framed' ? size.framedStyle : 'Unframed'
       const key = `${size.id}|${column.id}`
       try {
@@ -234,10 +237,8 @@ export async function buildPricingGrid({ quantity = 1, shippingDestination = 'US
       } catch (error) {
         rows.push({ key, sizeId: size.id, sizeLabel: size.label, frame: column.id, error: error.message })
       }
-    }
-  }
-
-  return rows
+      return rows[0]
+  }))
 }
 
 /**

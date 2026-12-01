@@ -222,6 +222,11 @@ export async function getThread(id, { userId, money = false } = {}) {
   ])
   const readAt = userId ? t.reads?.[0]?.readAt : null
   const instagram = t.channel === 'instagram'
+  // Together, not one then the other.
+  const [suggestedOrders, holds] = await Promise.all([
+    mentionedOrders(t, context),
+    printHolds(context.orders.map(x => x.number)).catch(() => []),
+  ])
   return {
     ...row(t, readAt),
     gmailThreadId: t.gmailThreadId,
@@ -262,9 +267,9 @@ export async function getThread(id, { userId, money = false } = {}) {
       conversations: t.customerEmail ? customerCount : 1,
     },
     context: money ? context : withoutSpend(context),
-    suggestedOrders: await mentionedOrders(t, context),
+    suggestedOrders,
     // Prints waiting on the change window or on this conversation (support/holdsPrint.js).
-    printHolds: await printHolds(context.orders.map(x => x.number)).catch(() => []),
+    printHolds: holds,
     pastThreads,
   }
 }
@@ -286,15 +291,15 @@ async function mentionedOrders(t, context) {
     }
   }
   if (!numbers.length) return []
-  const out = []
-  for (const n of numbers.slice(0, 5)) {
+  // Side by side (at most five): one after another, each mentioned number added its own wait.
+  const found = await Promise.all(numbers.slice(0, 5).map(async n => {
     const rows = await prisma.order.findMany({
       where: { OR: orderNumberWhere(n) },
       select: { raceName: true, raceNameOverride: true, raceYear: true, yearOverride: true, runnerName: true, runnerNameOverride: true, createdAt: true },
       orderBy: { lineItemIndex: 'asc' },
     })
-    if (!rows.length) continue
-    out.push({
+    if (!rows.length) return null
+    return {
       number: n,
       orderedAt: rows[0].createdAt,
       items: rows.map(r => ({
@@ -302,9 +307,9 @@ async function mentionedOrders(t, context) {
         year: r.yearOverride || r.raceYear || null,
         runner: r.runnerNameOverride || r.runnerName || null,
       })),
-    })
-  }
-  return out
+    }
+  }))
+  return found.filter(Boolean)
 }
 
 function withoutSpend(context) {
@@ -561,6 +566,8 @@ export async function customerContext(email, { linked = [] } = {}) {
   const byName = new Map()
   for (const [, rows] of byKey) byName.set(nameOf(rows[0]), rows)
 
+  // The designs and proofs a rep can attach: started now, so they are signed while Shopify answers.
+  const mockupsReady = listMockups(ours.map(o => o.id)).catch(err => { console.warn(`[support] mockups: ${err.message}`); return [] })
   let shopify = []
   let shopifyError = null
   if (process.env.SHOPIFY_STORE) {
@@ -658,8 +665,7 @@ export async function customerContext(email, { linked = [] } = {}) {
     o.linked = linkedSet.has(o.number) && !underEmail
   }
   // The designs and proofs a rep can attach, per order.
-  let mockups = []
-  try { mockups = await listMockups(ours.map(o => o.id)) } catch (err) { console.warn(`[support] mockups: ${err.message}`) }
+  const mockups = await mockupsReady
   for (const o of orders) {
     const ids = new Set(o.items.map(it => it.orderId))
     o.mockups = mockups.filter(m => ids.has(m.orderId))

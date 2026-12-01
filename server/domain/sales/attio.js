@@ -29,6 +29,7 @@
 import { fetchWithTimeout } from '../../lib/fetchWithTimeout.js'
 import { UserError } from './errors.js'
 import { requireConnection } from '../../lib/connections.js'
+import { inBackground } from '../../lib/background.js'
 
 const BASE = process.env.ATTIO_BASE_URL || 'https://api.attio.com/v2'
 const PAGE = 500
@@ -290,13 +291,38 @@ async function peopleById({ fresh = false } = {}) {
 }
 
 const cache = new Map()
-function cached(key, ms, fn) {
+/**
+ * `keepMs`: past `ms` but inside `keepMs`, the caller gets the list this
+ * instance already has, at once, and Attio is read again behind the response
+ * for the next caller. Reading every deal, company and person takes Attio
+ * seconds (20 cold), and the queue used to wait on that whenever the copy was
+ * 45 seconds old. Nothing is sent on the strength of this list: a send reads
+ * its deal from Attio at that moment (getDealNow). `fresh: true` callers
+ * delete the entry first and wait, as before.
+ */
+function cached(key, ms, fn, { keepMs = 0 } = {}) {
   const hit = cache.get(key)
-  if (hit && Date.now() - hit.at < ms) return hit.value
-  const value = fn().catch(err => { cache.delete(key); throw err })
-  cache.set(key, { at: Date.now(), value })
-  return value
+  const age = hit ? Date.now() - hit.at : Infinity
+  if (hit && age < ms) return hit.value
+  if (hit && hit.settled && age < keepMs) {
+    if (!hit.refreshing) {
+      const turn = hit.turn
+      hit.refreshing = true
+      inBackground(fn().then(next => {
+        // A save patched the list while Attio was being read: that read may be from before it. Leave the patched list; the next call reads again.
+        const now = cache.get(key)
+        if (now === hit && hit.turn === turn) cache.set(key, { at: Date.now(), value: Promise.resolve(next), settled: true, turn: 0 })
+        else hit.refreshing = false
+      }).catch(err => { hit.refreshing = false; console.warn(`[attio] refresh of ${key} failed, keeping the last list:`, err?.message) }))
+    }
+    return hit.value
+  }
+  const entry = { at: Date.now(), value: null, settled: false, turn: 0 }
+  entry.value = fn().then(v => { entry.settled = true; return v }).catch(err => { if (cache.get(key) === entry) cache.delete(key); throw err })
+  cache.set(key, entry)
+  return entry.value
 }
+const KEEP_MS = 10 * 60_000
 export function forgetAttioCache() { cache.clear() }
 
 /**
@@ -313,7 +339,7 @@ async function companiesById({ fresh = false } = {}) {
   return cached('companies', CACHE_MS, async () => {
     const records = await queryAll('companies')
     return Object.fromEntries(records.map(c => [recordId(c), companyView(c)]))
-  })
+  }, { keepMs: KEEP_MS })
 }
 
 export async function loadDeals({ fresh = false } = {}) {
@@ -329,7 +355,7 @@ export async function loadDeals({ fresh = false } = {}) {
       company: companyById[d.companyId] || null,
       people: d.personIds.map(id => personById[id]).filter(Boolean),
     }))
-  })
+  }, { keepMs: KEEP_MS })
 }
 
 /**
@@ -422,6 +448,7 @@ export async function patchDeal(id, values) {
       const list = await cachedDeals.value
       const i = list.findIndex(d => d.id === id)
       if (i >= 0) list[i] = { ...list[i], ...dealView(out?.data), company: list[i].company, people: list[i].people }
+      cachedDeals.turn = (cachedDeals.turn || 0) + 1
     }
   } catch { cache.delete('deals') }
   // The single-deal copy is cheap to re-read; drop it so the next look is current.

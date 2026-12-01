@@ -43,13 +43,18 @@ export async function listMockups(orderIds) {
   // Renders: the newest finished one per order row, unless it was rejected.
   const seenRender = new Set()
   const sb = jobs.length ? storage() : null
+  const picked = []
   for (const j of jobs) {
     if (seenRender.has(j.orderId) || j.review === 'rejected') continue
     seenRender.add(j.orderId)
+    picked.push(j)
+  }
+  // The pictures are signed side by side: one after another, a customer with six prints held the conversation up six times over.
+  out.push(...await Promise.all(picked.map(async j => {
     let thumbUrl = null
     try { thumbUrl = (await sb.storage.from(BUCKET).createSignedUrl(j.previewPath, 3600)).data?.signedUrl || null } catch { /* the chip shows without a picture */ }
-    out.push({ ref: `render:${j.id}`, orderId: j.orderId, kind: 'render', label: `Design v${j.version}${j.review === 'approved' ? ', approved' : ''}`, thumbUrl, at: j.finishedAt || j.createdAt })
-  }
+    return { ref: `render:${j.id}`, orderId: j.orderId, kind: 'render', label: `Design v${j.version}${j.review === 'approved' ? ', approved' : ''}`, thumbUrl, at: j.finishedAt || j.createdAt }
+  })))
   // Proofs: every image of the newest version per order row.
   const newest = new Map()
   for (const p of proofs) if (!newest.has(p.orderId)) newest.set(p.orderId, p.version)

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCached } from '@/lib/cached'
 import { Link } from 'react-router-dom'
 import { ArrowUpRight, Mail, Users } from 'lucide-react'
 import { apiFetch } from '@/lib/api'
@@ -13,14 +13,12 @@ import type { SameRunnerOrder } from '@/components/orders/sameRunnerEmail'
  * modal with that message written.
  */
 export default function SameRunnerAlert({ order, canEmail, onNotify }: { order: Order; canEmail: boolean; onNotify: (others: SameRunnerOrder[]) => void }) {
-  const [others, setOthers] = useState<SameRunnerOrder[]>([])
-  useEffect(() => {
-    if (order.trackstarOrderType && order.trackstarOrderType !== 'standard') { setOthers([]); return }
-    let live = true
-    setOthers([])
-    apiFetch(`/api/orders/same-runner?orderId=${encodeURIComponent(order.id)}`).then(r => r.json()).then(d => { if (live) setOthers(d.others || []) }).catch(() => {})
-    return () => { live = false }
-  }, [order.id, order.trackstarOrderType, order.effectiveRunnerName, order.effectiveRaceYear])
+  const standard = !order.trackstarOrderType || order.trackstarOrderType === 'standard'
+  // Kept per order (src/lib/cached.ts): going back to an order does not ask again inside a minute.
+  const { data } = useCached(['order-read', 'same-runner', order.id, order.effectiveRunnerName, order.effectiveRaceYear],
+    () => apiFetch(`/api/orders/same-runner?orderId=${encodeURIComponent(order.id)}`).then(r => r.json() as Promise<{ others?: SameRunnerOrder[] }>),
+    { enabled: standard, staleMs: 60_000 })
+  const others = standard ? data?.others || [] : []
   if (!others.length) return null
   const runner = order.effectiveRunnerName || order.runnerName || 'This runner'
   const mine = others.every(o => o.sameBuyer)

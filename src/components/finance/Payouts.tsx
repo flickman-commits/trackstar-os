@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import { Check, ChevronDown, ChevronLeft, ChevronRight, Undo2 } from 'lucide-react'
@@ -8,9 +8,10 @@ import PayPeriods from '@/components/finance/PayPeriods'
 import DesignPay from '@/components/finance/DesignPay'
 import { WisePayees } from '@/components/finance/WisePay'
 import { btnPrimary, btnSecondary, btnGhost, inputBase, segment, segmentGroup } from '@/lib/ui'
-import { financeApi, usd, todayET, monthLabel } from '@/lib/financeApi'
+import { useCached, prefetch } from '@/lib/cached'
+import { financeApi, usd, todayET, monthLabel, shiftMonth } from '@/lib/financeApi'
 import type { MonthLine, MonthPayouts, Rate } from '@/types/finance'
-import { card, ErrorCard, Spinner, StatusChip, tableHead, num } from './bits'
+import { card, ErrorCard, Spinner, StatusChip, Updating, tableHead, num } from './bits'
 
 /**
  * Payouts: one month at a time. Everything paid out for the month (customs
@@ -47,15 +48,12 @@ function Month() {
   const thisMonth = todayET().slice(0, 7)
   const month = params.get('month') || thisMonth
   const setMonth = (m: string) => setParams(p => { const n = new URLSearchParams(p); if (m === thisMonth) n.delete('month'); else n.set('month', m); return n })
-  const [data, setData] = useState<MonthPayouts | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const { data, error, updating, reload: load } = useCached(['finance', 'payouts', month], () => financeApi.payoutsMonth(month))
   const [busy, setBusy] = useState<string | null>(null)
   const [showCustoms, setShowCustoms] = useState(false)
 
-  const load = useCallback(async () => {
-    try { setData(await financeApi.payoutsMonth(month)); setError(null) } catch (e) { setError((e as Error).message) }
-  }, [month])
-  useEffect(() => { setData(null); load() }, [load])
+  // The month before, read ahead, so stepping back shows at once.
+  useEffect(() => { const m = shiftMonth(month, -1); prefetch(['finance', 'payouts', m], () => financeApi.payoutsMonth(m)) }, [month])
 
   const approve = async (l: MonthLine) => approveAll([l])
   const approveAll = async (ls: MonthLine[]) => {
@@ -93,6 +91,7 @@ function Month() {
         <span className="min-w-[160px] text-center font-semibold text-off-black">{monthLabel(month)}</span>
         <button onClick={() => data?.next && setMonth(data.next)} disabled={!data?.next} className={btnSecondary} aria-label="Next month"><ChevronRight className="w-4 h-4" /></button>
         {month !== thisMonth && <button onClick={() => setMonth(thisMonth)} className={btnGhost}>This month</button>}
+        <Updating on={updating} />
       </div>
 
       {error ? <ErrorCard text={error} /> : !data ? <Spinner /> : (
@@ -190,12 +189,11 @@ function Totals({ data }: { data: MonthPayouts }) {
 
 /** Hourly rates per person, and each designer's rate per custom. */
 function Rates() {
-  const [rates, setRates] = useState<Rate[] | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const { data: got, error, reload: load, setData: setGot } = useCached(['finance', 'rates'], () => financeApi.payoutRates())
+  const rates = got?.rates ?? null
+  const setRates = (r: Rate[]) => setGot({ rates: r })
   const [draft, setDraft] = useState<Record<string, string>>({})
   const [saving, setSaving] = useState<string | null>(null)
-  const load = useCallback(async () => { try { setRates((await financeApi.payoutRates()).rates); setError(null) } catch (e) { setError((e as Error).message) } }, [])
-  useEffect(() => { load() }, [load])
   const dollars = (c: number | null) => (c == null ? '' : (c / 100).toFixed(c % 100 ? 2 : 0))
   const save = async (r: Rate) => {
     const v = draft[r.userId]
