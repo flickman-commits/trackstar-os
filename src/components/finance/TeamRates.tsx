@@ -75,7 +75,7 @@ function Person({ rate, custom, payee, recips, onRates, onCustoms, onPayees }: {
   const [busy, setBusy] = useState(false)
   const [linking, setLinking] = useState(false)
   useEffect(() => { setHour(dollars(rate.hourlyRateCents)) }, [rate.hourlyRateCents])
-  useEffect(() => { setFresh(custom?.custom ? dollars(custom.newCents) : ''); setRepeat(custom?.custom ? dollars(custom.repeatCents) : '') }, [custom?.newCents, custom?.repeatCents, custom?.custom]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setFresh(custom?.custom ? dollars(custom.newCents) : ''); setRepeat(custom?.custom ? dollars(custom.repeatCents) : '') }, [custom?.newCents, custom?.repeatCents, custom?.custom])
 
   const hourChanged = hour !== dollars(rate.hourlyRateCents)
   const customChanged = Boolean(custom) && (fresh !== (custom!.custom ? dollars(custom!.newCents) : '') || repeat !== (custom!.custom ? dollars(custom!.repeatCents) : ''))
