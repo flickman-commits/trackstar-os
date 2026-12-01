@@ -33,6 +33,8 @@ export interface Person {
   hourlyRateCents: number | null
   customRateCents: number | null
   customRepeatRateCents: number | null
+  /** The private Slack channel the bot's messages to them go to, or null. */
+  slackChannelId: string | null
 }
 
 export interface CapabilityInfo { id: Capability; group: string; label: string; blurb?: string }

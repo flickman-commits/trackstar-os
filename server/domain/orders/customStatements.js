@@ -4,7 +4,9 @@
  * (customCounter.js), the rate for each, and the total, and is asked to check
  * it; Matt pays. One message per designer per month (SystemConfig records it).
  *
- * The Slack bot DMs each designer, found by their email (slackDm); their old
+ * The Slack bot posts it in the designer's own private channel when they have
+ * one (User.slackChannelId: a guest from another workspace cannot be DM'd),
+ * else DMs them, found by their email (slackDm); their old
  * SLACK_<FIRSTNAME>_DM_WEBHOOK_URL still works if the bot cannot. A designer
  * it cannot reach is listed in a note to Matt so nobody is skipped quietly.
  */
@@ -69,12 +71,12 @@ export async function sendCustomStatements({ now = new Date(), force = false } =
   const missingWebhook = []
   for (const d of data.designers) {
     if (!d.userId || !d.rateCents || !d.count) continue
-    const user = await prisma.user.findUnique({ where: { id: d.userId }, select: { email: true, firstName: true } })
+    const user = await prisma.user.findUnique({ where: { id: d.userId }, select: { email: true, firstName: true, slackChannelId: true } })
     if (await slackDm(user, statementText(d, monthLabel))) sent.push(d.name)
     else missingWebhook.push(d.name)
   }
   if (missingWebhook.length) {
-    await slackTo('admin', `The ${monthLabel} custom statements could not reach ${missingWebhook.join(', ')} in Slack: their TrackstarOS email must match their Slack email for the bot to find them. Settings > Custom Counter has their totals.`)
+    await slackTo('admin', `The ${monthLabel} custom statements could not reach ${missingWebhook.join(', ')} in Slack. Give each a private channel with them and the TrackstarOS app, and paste its link on their People page (Settings > People > Slack channel). Settings > Custom Counter has their totals.`)
   }
   await prisma.systemConfig.upsert({ where: { key }, update: { value: JSON.stringify({ sent, missingWebhook, at: new Date().toISOString() }) }, create: { key, value: JSON.stringify({ sent, missingWebhook, at: new Date().toISOString() }) } })
   return { month, sent, missingWebhook }

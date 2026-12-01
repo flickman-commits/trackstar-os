@@ -391,7 +391,7 @@ export async function addNote(id, { body, mentions = [] }, actor) {
   const text = String(body || '').trim()
   if (!text) throw new UserError('Write something first')
   const ids = [...new Set(mentions.map(String))]
-  const valid = ids.length ? await prisma.user.findMany({ where: { id: { in: ids }, isActive: true }, select: { id: true, firstName: true, email: true } }) : []
+  const valid = ids.length ? await prisma.user.findMany({ where: { id: { in: ids }, isActive: true }, select: { id: true, firstName: true, email: true, slackChannelId: true } }) : []
   const n = await prisma.supportNote.create({
     data: { threadId: id, kind: 'note', body: text, authorId: actor?.id || null, authorName: actorName(actor), mentions: valid.map(u => u.id) },
     include: { author: { select: TEAM_SELECT } },

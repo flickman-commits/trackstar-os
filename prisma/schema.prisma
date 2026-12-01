@@ -864,6 +864,11 @@ model User {
   // $50 / $25 repeat, junior designer $40 / $20). Set in Settings > Custom Counter.
   customRateCents       Int?
   customRepeatRateCents Int?
+  // A private Slack channel (its id, C...) holding this person and the
+  // TrackstarOS bot. The bot's DMs to them (the month-end statement, hours,
+  // mentions) go there instead: a guest from another workspace cannot be
+  // found by email or DM'd. Set on their People page.
+  slackChannelId        String?
   // Pay per hour, in cents (USD), for approved timesheets (Finance > Payouts >
   // Rates). Null = not paid by the hour.
   hourlyRateCents       Int?

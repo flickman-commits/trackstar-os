@@ -168,6 +168,11 @@ export default function PersonPage({ person: initial, roles, onBack, onChanged }
         {!isDesigner && <p className="text-[11px] text-off-black/45 mt-2">Per-design rates appear when they hold a designer set.</p>}
       </Section>
 
+      <Section title="Slack" blurb="Where the bot's messages to them go: the month-end statement, approved hours, mentions.">
+        <SlackChannelField value={person.slackChannelId} busy={busy === 'slack'}
+          onSave={channel => act('slack', () => users({ action: 'slack-channel', channel }), channel ? 'Slack channel saved' : 'Slack channel cleared')} />
+      </Section>
+
       <Section title="API keys" blurb="Keys that act as them. Each can do no more than they can.">
         {!keys ? <Loader2 className="w-3 h-3 animate-spin text-off-black/40" /> : myKeys.length === 0 ? <p className="text-sm text-off-black/45">No keys.</p> : (
           <ul className="divide-y divide-border-gray">
@@ -199,6 +204,22 @@ export default function PersonPage({ person: initial, roles, onBack, onChanged }
           {busy && <Loader2 className="w-3.5 h-3.5 animate-spin text-off-black/40" />}
         </div>
       </Section>
+    </div>
+  )
+}
+
+function SlackChannelField({ value, busy, onSave }: { value: string | null; busy: boolean; onSave: (channel: string) => void }) {
+  const [text, setText] = useState(value || '')
+  useEffect(() => { setText(value || '') }, [value])
+  const changed = text.trim() !== (value || '')
+  return (
+    <div>
+      <p className="text-[11px] text-off-black/50">Private channel</p>
+      <div className="flex items-center gap-1.5 mt-0.5">
+        <input value={text} onChange={e => setText(e.target.value)} placeholder="Paste the channel link" className={`${inputBase} w-full max-w-md py-1`} />
+        {changed && <button onClick={() => onSave(text.trim())} disabled={busy} className={`${btnPrimary} py-1`}>{busy ? <Loader2 className="w-3 h-3 animate-spin" /> : 'Save'}</button>}
+      </div>
+      <p className="text-[10px] text-off-black/40 mt-0.5">{value ? `Messages go to ${value}.` : 'None: the bot DMs them, found by their email. A guest from another workspace needs a channel.'} Make a private channel with them, add the TrackstarOS app, then paste its link (right-click the channel, Copy link).</p>
     </div>
   )
 }
