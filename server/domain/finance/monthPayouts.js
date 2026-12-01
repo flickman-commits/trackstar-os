@@ -71,7 +71,10 @@ export async function monthPayouts(month, { today = todayET() } = {}) {
   const approvedBy = new Map(approvedLines.map(l => [l.sourceRef, l]))
   const stateFor = ref => (approvedBy.has(ref) ? 'approved' : payday ? 'submitted' : 'in_progress')
   const designerIds = [...new Set([...counter.designers.map(d => d.userId), ...heads.map(h => h.id)].filter(Boolean))]
-  const methodOf = new Map((await prisma.user.findMany({ where: { id: { in: designerIds } }, select: { id: true, payoutMethod: true } })).map(u => [u.id, u.payoutMethod]))
+  const designers = await prisma.user.findMany({ where: { id: { in: designerIds } }, select: { id: true, payoutMethod: true, role: true } })
+  const methodOf = new Map(designers.map(u => [u.id, u.payoutMethod]))
+  // Each team line carries the person's role, so the page can group people by department.
+  const roleOf = new Map(designers.map(u => [u.id, u.role]))
   // A line on a Wise payment is spoken for (paid, or on its way): never offered for Pay again.
   const wiseOf = l => (l?.wiseTransfer ? { id: l.wiseTransfer.id, status: l.wiseTransfer.status, failureReason: l.wiseTransfer.failureReason, wiseTransferId: l.wiseTransfer.wiseTransferId } : null)
   const paidBits = done => ({ paid: Boolean(done?.paidAt || done?.wiseTransferId), paidAt: done?.paidAt || null, paidRef: done?.paidRef || null, wise: wiseOf(done) })
@@ -82,7 +85,7 @@ export async function monthPayouts(month, { today = todayET() } = {}) {
     const ref = `customs:${month}:${d.userId}`
     const done = approvedBy.get(ref)
     lines.push({
-      key: ref, kind: 'customs', userId: d.userId, name: d.name, status: stateFor(ref), ...paidBits(done), payoutMethod: methodOf.get(d.userId) || null,
+      key: ref, kind: 'customs', userId: d.userId, name: d.name, status: stateFor(ref), ...paidBits(done), payoutMethod: methodOf.get(d.userId) || null, role: roleOf.get(d.userId) || 'designer',
       amountCents: done ? done.amountCents : d.payoutCents,
       detail: `${d.count} custom${d.count === 1 ? '' : 's'}${d.repeats ? ` (${d.repeats} repeat${d.repeats === 1 ? '' : 's'})` : ''}`,
     })
@@ -95,7 +98,7 @@ export async function monthPayouts(month, { today = todayET() } = {}) {
     if (!done && !s.dayCount) continue
     const base = s.designerFeeBase === 'gp' ? 'gross profit' : 'contribution margin'
     lines.push({
-      key: ref, kind: 'designer_fee', userId: h.id, name: name(h), status: stateFor(ref), ...paidBits(done), payoutMethod: methodOf.get(h.id) || null,
+      key: ref, kind: 'designer_fee', userId: h.id, name: name(h), status: stateFor(ref), ...paidBits(done), payoutMethod: methodOf.get(h.id) || null, role: roleOf.get(h.id) || 'head_designer',
       amountCents: done ? done.amountCents : s.designerFee,
       detail: `7.5% of ${base}${closed ? '' : `, ${s.dayCount} day${s.dayCount === 1 ? '' : 's'} so far`}`,
     })
@@ -111,6 +114,7 @@ export async function monthPayouts(month, { today = todayET() } = {}) {
     const paidLine = t.payoutLineId ? paidLines.get(t.payoutLineId) : null
     lines.push({
       key: `timesheet:${t.id}`, kind: 'hours', userId: t.userId, name: name(t.user), timesheetId: t.id,
+      role: t.user.role || null,
       status: t.status === 'submitted' ? 'submitted' : t.status === 'approved' ? 'approved' : 'in_progress',
       sentBack: t.status === 'rejected', paid: Boolean(t.payoutLineId),
       paidAt: paidLine?.paidAt || null, paidRef: paidLine?.paidRef || null, wise: wiseOf(paidLine),
@@ -129,6 +133,7 @@ export async function monthPayouts(month, { today = todayET() } = {}) {
       if (r.terms.structure === 'percent' && r.terms.pct === 0) continue // forgoes its share: nothing to pay
       lines.push({
         key: `race:${r.dealId}`, kind: 'race', dealId: r.dealId, name: r.name,
+        dueDate: r.dueDate,
         status: r.status === 'paid' ? 'approved' : r.status === 'sent' ? 'submitted' : 'in_progress', paid: r.status === 'paid',
         amountCents: r.payoutCents,
         detail: `${r.terms.structure === 'per_order' ? `${usdText(r.terms.perOrderCents)} per order` : `${r.terms.pct}% of net sales`}, due ${dayLabel(r.dueDate)}${r.sales ? `: ${r.sales.unitsSold} units` : ', sales not pulled yet'}`,

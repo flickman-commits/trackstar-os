@@ -1,125 +1,18 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
-import { Check, Copy, ExternalLink, Loader2, Send, Undo2 } from 'lucide-react'
+import { Check, Copy, ExternalLink, Loader2, Send } from 'lucide-react'
 import ActionModal from '@/components/ActionModal'
-import { btnPrimary, btnGhost, fieldLabel, modalCancel, modalChip, modalInput, modalPrimary } from '@/lib/ui'
-import { financeApi, usd, dayLabel } from '@/lib/financeApi'
-import type { MonthLine, PayoutMethod } from '@/types/finance'
-import { StatusChip, num } from './bits'
-import { WiseActions, WiseChip, WiseSendButton, WiseSendModal } from './WisePay'
+import { btnPrimary, fieldLabel, modalCancel, modalChip, modalInput, modalPrimary } from '@/lib/ui'
+import { financeApi, usd } from '@/lib/financeApi'
+import type { PayoutMethod } from '@/types/finance'
+import { WiseSendModal } from './WisePay'
 import { useCached } from '@/lib/cached'
-
-/**
- * Hours on Finance > Payouts, by two-week pay period (Monday to Sunday, paid
- * the Monday after; server/domain/finance/periods.js payPeriodOf). One row per
- * person per period: their weeks, the total, and the next step: approve the
- * submitted weeks, then on payday Pay, which records the payment made in
- * Wise or Payoneer (nothing moves money from here).
- */
 
 const METHODS: { key: PayoutMethod; label: string; url?: string }[] = [
   { key: 'wise', label: 'Wise', url: 'https://wise.com/send' },
   { key: 'payoneer', label: 'Payoneer', url: 'https://myaccount.payoneer.com/' },
   { key: 'other', label: 'Other' },
 ]
-const hm = (m = 0) => { const h = Math.floor(m / 60), r = Math.round(m % 60); return h && r ? `${h}h ${r}m` : h ? `${h}h` : `${r}m` }
-const rateText = (c?: number | null) => (c == null ? 'no rate set' : `$${(c / 100).toFixed(c % 100 ? 2 : 0)}/h`)
-
-type Person = { userId: string; name: string; weeks: MonthLine[]; cents: number; method: PayoutMethod | null }
-type Period = { start: string; end: string; payday: string; people: Person[]; cents: number }
-
-function group(lines: MonthLine[]): Period[] {
-  const periods = new Map<string, Period>()
-  for (const l of lines) {
-    if (!l.period || !l.userId) continue
-    const p = periods.get(l.period.start) || { ...l.period, people: [], cents: 0 }
-    let person = p.people.find(x => x.userId === l.userId)
-    if (!person) { person = { userId: l.userId, name: l.name, weeks: [], cents: 0, method: l.payoutMethod ?? null }; p.people.push(person) }
-    person.weeks.push(l)
-    person.cents += l.amountCents || 0
-    p.cents += l.amountCents || 0
-    periods.set(l.period.start, p)
-  }
-  return [...periods.values()].sort((a, b) => a.start.localeCompare(b.start)).map(p => ({ ...p, people: p.people.sort((a, b) => a.name.localeCompare(b.name)) }))
-}
-
-export default function PayPeriods({ lines, today, busy, onApprove, onUndo, onChanged }: {
-  lines: MonthLine[]; today: string; busy: boolean
-  onApprove: (weeks: MonthLine[]) => void; onUndo: (weeks: MonthLine[]) => void; onChanged: () => void
-}) {
-  const [paying, setPaying] = useState<{ period: Period; person: Person } | null>(null)
-  const periods = group(lines)
-  if (!periods.length) return <p className="px-4 py-3 text-xs text-off-black/45">No hours logged for the pay periods paid this month.</p>
-  return (
-    <>
-      {periods.map(p => {
-        const payday = today >= p.payday
-        const allPaid = p.people.every(x => x.weeks.every(w => w.paid))
-        return (
-          <div key={p.start} className="border-b border-border-gray last:border-0">
-            <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 bg-subtle-gray/60">
-              <span className="text-xs font-semibold text-off-black">{dayLabel(p.start)} to {dayLabel(p.end)}
-                <span className={`ml-2 font-normal ${!allPaid && payday ? 'text-amber-700' : 'text-off-black/45'}`}>{allPaid ? 'Paid' : today === p.payday ? 'Payday today' : payday ? `Payday was ${dayLabel(p.payday, 'weekday')}` : `Payday ${dayLabel(p.payday, 'weekday')}`}</span>
-              </span>
-              <span className="inline-flex items-center gap-3">
-                {payday && p.people.some(x => x.weeks.some(w => !w.paid && w.status === 'approved')) && <WiseSendButton target={{ kind: 'period', periodStart: p.start }} title={`${dayLabel(p.start)} to ${dayLabel(p.end)}`} onSent={onChanged} />}
-                <span className="text-xs font-semibold tabular-nums">{usd(p.cents)}</span>
-              </span>
-            </div>
-            <table className="w-full text-xs"><tbody>
-              {p.people.map(person => {
-                const unpaid = person.weeks.filter(w => !w.paid)
-                const submitted = unpaid.filter(w => w.status === 'submitted')
-                const open = unpaid.filter(w => w.status === 'in_progress')
-                const paidWeek = person.weeks.find(w => w.paid)
-                const wise = person.weeks.find(w => w.wise && w.wise.status !== 'cancelled')?.wise || null
-                const wiseDone = wise && (wise.status === 'funded' || wise.status === 'sent')
-                const state = !unpaid.length ? 'paid' : submitted.length ? 'submitted' : open.length ? 'in_progress' : 'approved'
-                return (
-                  <tr key={person.userId} className="border-b border-border-gray/60 last:border-0">
-                    <td className="px-4 py-2 font-medium whitespace-nowrap w-44">{person.name}</td>
-                    <td className="py-2 text-off-black/65">{person.weeks.map(w => `${dayLabel(w.weekStart || '')} week ${hm(w.minutes)}`).join(', ')} at {rateText(person.weeks[0]?.rateCents)}</td>
-                    <td className={`py-2 px-3 ${num} font-semibold whitespace-nowrap w-28`}>{usd(person.cents)}</td>
-                    <td className="py-2 whitespace-nowrap w-40">
-                      {wise && !wiseDone ? <WiseChip status={wise.status} /> : <StatusChip status={state} />}
-                      {state === 'paid' && paidWeek?.paidRef && <span className="ml-1.5 text-[11px] text-off-black/50">{paidWeek.paidRef}</span>}
-                      {wise?.failureReason && !wiseDone && <span className="block text-[11px] text-rose-700 whitespace-normal">{wise.failureReason}</span>}
-                      {person.weeks.some(w => w.sentBack) && <span className="ml-1.5 text-[11px] text-rose-700">sent back</span>}
-                    </td>
-                    <td className="py-2 pr-4 whitespace-nowrap text-right w-44">
-                      {wise && !wiseDone ? <WiseActions wise={wise} onChanged={onChanged} />
-                        : state === 'submitted' ? <button onClick={() => onApprove(submitted)} disabled={busy} className={btnPrimary}><Check className="w-3.5 h-3.5" /> Approve{submitted.length > 1 ? ` ${submitted.length} weeks` : ''}</button>
-                        : state === 'in_progress' ? <Link to="/finance/timesheets" className="text-[11px] text-blue-600 hover:underline">Timesheets</Link>
-                        : state === 'approved' ? (
-                          <span className="inline-flex items-center gap-1">
-                            <button onClick={() => onUndo(unpaid)} disabled={busy} className={btnGhost} title="Take the approval back"><Undo2 className="w-3.5 h-3.5" /></button>
-                            {payday && <button onClick={() => setPaying({ period: p, person })} disabled={busy} className={btnPrimary}><Send className="w-3.5 h-3.5" /> Pay {usd(unpaid.reduce((n, w) => n + (w.amountCents || 0), 0))}</button>}
-                          </span>
-                        ) : null}
-                    </td>
-                  </tr>
-                )
-              })}
-            </tbody></table>
-          </div>
-        )
-      })}
-      {paying && (() => {
-        const weeks = paying.person.weeks.filter(w => !w.paid)
-        return (
-          <PayModal userId={paying.person.userId} wiseTarget={{ kind: 'period', periodStart: paying.period.start }} onSent={() => { setPaying(null); onChanged() }}
-            name={paying.person.name} sub={`${dayLabel(paying.period.start)} to ${dayLabel(paying.period.end)}`} method={paying.person.method}
-            cents={weeks.reduce((n, w) => n + (w.amountCents || 0), 0)}
-            description={`For ${weeks.map(w => `${hm(w.minutes)} the week of ${dayLabel(w.weekStart || '')}`).join(' and ')}.`}
-            onClose={() => setPaying(null)}
-            onPay={async (method, ref) => { await financeApi.payoutAction({ action: 'pay_period', userId: paying.person.userId, periodStart: paying.period.start, method, paidRef: ref }); setPaying(null); onChanged() }} />
-        )
-      })()}
-    </>
-  )
-}
-
 /**
  * Record a payment made in Wise or Payoneer: pick how, an optional
  * reference, Mark paid. The person's last way of paying comes preselected.

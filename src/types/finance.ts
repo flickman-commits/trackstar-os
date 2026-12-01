@@ -67,6 +67,8 @@ export type PayoutState = 'in_progress' | 'submitted' | 'approved'
 export type MonthLine = {
   key: string; kind: 'customs' | 'designer_fee' | 'hours' | 'race'; name: string; detail: string; amountCents: number | null; status: PayoutState
   paid?: boolean; sentBack?: boolean; userId?: string; timesheetId?: string; dealId?: string
+  /** Team lines: the person's role, for the department heading. Race lines: the day the payout falls due. */
+  role?: string | null; dueDate?: string | null
   // Hours only: the two-week pay period the week is paid in, and how it was paid.
   period?: { start: string; end: string; payday: string }; weekStart?: string; minutes?: number; rateCents?: number | null
   paidAt?: string | null; paidRef?: string | null; payoutMethod?: PayoutMethod | null
