@@ -3006,12 +3006,12 @@ Thank you!`
                     {design.canManage && <DesignChoiceLink order={selectedOrder} to={selectedOrder.designChoice === 'old' ? null : 'new'} onDone={async (msg) => { await fetchOrders(); await design.reload(); setToast({ message: msg, type: 'success' }) }} onError={m => setToast({ message: m, type: 'error' })} />}
                   </div>
                 )}
-                {/* Bought after the design changed: the new design, without "Marathon". */}
-                {selectedOrder.newDesign && (
+                {/* The new design is simply the design now (Matt, 2026-12-01): only an order someone set to it by hand says so, with the way back. */}
+                {selectedOrder.newDesign && selectedOrder.designChoice === 'new' && (
                   <div className="rounded-md border-2 border-blue-600 bg-blue-600 px-4 py-3 text-white">
-                    <p className="text-base font-bold tracking-tight">{selectedOrder.designChoice === 'new' ? 'USE NEW DESIGN - SET BY HAND' : 'USE NEW DESIGN - THEY BOUGHT AFTER WE SWITCHED'}</p>
-                    <p className="mt-0.5 text-[13px] leading-snug text-white/90">{selectedOrder.designChoice === 'new' ? `Someone set this order to the new ${selectedOrder.effectiveRaceName || selectedOrder.raceName} design, without "Marathon".` : `They ordered after the new ${selectedOrder.effectiveRaceName || selectedOrder.raceName} design went live (11:00 AM ET, Nov 11), so their print has no "Marathon".`} The script renders it from the new production file on its own. Anything made or fixed by hand uses the new file too, not the OLD one.</p>
-                    {design.canManage && <DesignChoiceLink order={selectedOrder} to={selectedOrder.designChoice === 'new' ? null : 'old'} onDone={async (msg) => { await fetchOrders(); await design.reload(); setToast({ message: msg, type: 'success' }) }} onError={m => setToast({ message: m, type: 'error' })} />}
+                    <p className="text-base font-bold tracking-tight">USE NEW DESIGN - SET BY HAND</p>
+                    <p className="mt-0.5 text-[13px] leading-snug text-white/90">{`Someone set this order to the new ${selectedOrder.effectiveRaceName || selectedOrder.raceName} design, without "Marathon".`} The script renders it from the new production file on its own. Anything made or fixed by hand uses the new file too, not the OLD one.</p>
+                    {design.canManage && <DesignChoiceLink order={selectedOrder} to={null} onDone={async (msg) => { await fetchOrders(); await design.reload(); setToast({ message: msg, type: 'success' }) }} onError={m => setToast({ message: m, type: 'error' })} />}
                   </div>
                 )}
                 {/* The same runner's print ordered twice, as separate orders: check before both go out. */}

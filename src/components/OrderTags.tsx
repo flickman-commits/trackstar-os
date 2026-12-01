@@ -131,10 +131,7 @@ export function getOrderTags(o: TaggableOrder): OrderTag[] {
       title: 'USE OLD DESIGN - THEY BOUGHT BEFORE WE SWITCHED. This print still has "Marathon" on it, the design they bought. The script renders it from the old production file on its own; anything made by hand uses the old file too.' })
   }
 
-  if (o.newDesign) {
-    tags.push({ key: 'new-design', label: '✨ USE NEW DESIGN', tone: 'blue', weight: -3,
-      title: 'USE NEW DESIGN - THEY BOUGHT AFTER WE SWITCHED. The print without "Marathon". The script renders it from the new production file on its own; anything made by hand uses the new file too.' })
-  }
+  // No tag for the new design: since the Nov 11 switch it is simply the design (Matt, 2026-12-01).
 
   // Priority handling first. These change what Eli works on next.
   if (o.isSample) {
