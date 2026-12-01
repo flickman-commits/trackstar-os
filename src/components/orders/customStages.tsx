@@ -101,11 +101,14 @@ export function Timeline({ events }: { events: TimelineEvent[] }) {
 /**
  * The Sent stage: a record for coming back to an order that went wrong. The
  * approved design large, what was printed, where the files and the print
- * are, and every step with its date.
+ * are, and every step with its date. A custom order shows its approved
+ * proof and final PDF; a standard one (`standard`) the approved render and
+ * its files, which come with the timeline.
  */
-export function SentRecord({ orderId, proofs, rows, sentAt, footer }: {
+export function SentRecord({ orderId, proofs = null, standard = false, rows, sentAt, footer }: {
   orderId: string
-  proofs: StageProof[] | null
+  proofs?: StageProof[] | null
+  standard?: boolean
   /** What was printed: label and value. */
   rows: [string, ReactNode][]
   sentAt?: string | null
@@ -114,11 +117,26 @@ export function SentRecord({ orderId, proofs, rows, sentAt, footer }: {
   const tl = useTimeline(orderId)
   const [finalPdf, setFinalPdf] = useState<{ pdfUrl: string | null; driveUrl: string | null } | null>(null)
   useEffect(() => {
+    if (standard) return
     let live = true
     apiFetch(`/api/orders/final-pdf?orderId=${encodeURIComponent(orderId)}`).then(r => (r.ok ? r.json() : null)).then(d => { if (live) setFinalPdf(d?.finalPdf || null) }).catch(() => {})
     return () => { live = false }
-  }, [orderId])
+  }, [orderId, standard])
   const approved = approvedProof(proofs)
+  const print = tl?.print || null
+  const files = standard ? (print ? { pdfUrl: print.pdfUrl, driveUrl: print.driveUrl } : null) : finalPdf
+  // A standard print: what the render says, then the order's own rows for the rest (size, photo).
+  const pr = standard ? print?.printed : null
+  const printedRows: [string, ReactNode][] = pr ? ([
+    ['Runner', pr.name],
+    ['Race', [pr.race, pr.year].filter(Boolean).join(' ')],
+    ['Bib · time', [pr.bib, pr.time].filter(Boolean).join(' · ')],
+    ['Pace', pr.pace],
+    ['Date · weather', [pr.date, pr.weather].filter(Boolean).join(' · ')],
+  ] as [string, ReactNode][]).filter(([, v]) => v) : []
+  const shownRows: [string, ReactNode][] = pr
+    ? [...printedRows, ...rows.filter(([k]) => !['Runner', 'Race', 'Bib · time', 'Pace', 'File'].includes(k)), ...(print?.file ? [['File', print.file] as [string, ReactNode]] : [])]
+    : rows
   // When it went: the timeline's send (Artelo, or marked by hand), else what the order says.
   const wentAt = [...(tl?.events || [])].reverse().find(e => e.kind === 'sent')?.at || sentAt
   const prod = tl?.production
@@ -128,18 +146,28 @@ export function SentRecord({ orderId, proofs, rows, sentAt, footer }: {
     <>
       <StageCard tone="done" title={`Sent to production${wentAt ? ` ${day(wentAt)}` : ''}`} sub={prod?.stage ? `Now: ${prod.stage}${track?.company ? ` · ${track.company}` : ''}` : tl ? undefined : 'Checking Artelo and shipping…'}>
         <div className="grid gap-4 sm:grid-cols-[13rem_minmax(0,1fr)]">
-          {proofs === null ? <div className="aspect-[3/4] rounded-md bg-subtle-gray flex items-center justify-center"><Loader2 className="w-4 h-4 animate-spin text-off-black/30" /></div>
+          {standard ? (
+              !tl ? <div className="aspect-[3/4] rounded-md bg-subtle-gray flex items-center justify-center"><Loader2 className="w-4 h-4 animate-spin text-off-black/30" /></div>
+              : print?.previewUrl ? (
+                <a href={print.previewUrl} target="_blank" rel="noopener noreferrer" className="relative block rounded-md bg-subtle-gray p-3">
+                  <img src={print.previewUrl} alt={`Render v${print.version}`} className="w-full h-auto rounded-sm" />
+                  {print.approved && <span className="absolute top-2 left-2"><ApprovedBadge /></span>}
+                </a>
+              )
+              : <div className="aspect-[3/4] rounded-md border border-dashed border-border-gray flex items-center justify-center text-xs text-off-black/45 text-center px-3">{print ? 'No picture of this render' : 'No render on file: made by hand'}</div>
+            )
+            : proofs === null ? <div className="aspect-[3/4] rounded-md bg-subtle-gray flex items-center justify-center"><Loader2 className="w-4 h-4 animate-spin text-off-black/30" /></div>
             : approved ? <ProofImage proof={approved} className="w-full" badge={<ApprovedBadge />} />
             : <div className="aspect-[3/4] rounded-md border border-dashed border-border-gray flex items-center justify-center text-xs text-off-black/45 text-center px-3">No approved proof on file</div>}
           <div className="min-w-0 space-y-3">
             <dl className="divide-y divide-border-gray text-[13px]">
-              {rows.map(([k, v]) => (
+              {shownRows.map(([k, v]) => (
                 <div key={k} className="flex justify-between gap-3 py-1.5"><dt className="text-off-black/55">{k}</dt><dd className="text-right text-off-black min-w-0">{v}</dd></div>
               ))}
             </dl>
             <div className="flex flex-wrap gap-x-4 gap-y-1 text-[13px]">
-              {finalPdf?.pdfUrl && <a href={finalPdf.pdfUrl} target="_blank" rel="noopener noreferrer" className={link}>Final PDF <ExternalLink className="w-3 h-3" /></a>}
-              {finalPdf?.driveUrl && <a href={finalPdf.driveUrl} target="_blank" rel="noopener noreferrer" className={link}>Drive <ExternalLink className="w-3 h-3" /></a>}
+              {files?.pdfUrl && <a href={files.pdfUrl} target="_blank" rel="noopener noreferrer" className={link}>{standard ? 'Print PDF' : 'Final PDF'} <ExternalLink className="w-3 h-3" /></a>}
+              {files?.driveUrl && <a href={files.driveUrl} target="_blank" rel="noopener noreferrer" className={link}>Drive <ExternalLink className="w-3 h-3" /></a>}
               {prod?.url && <a href={prod.url} target="_blank" rel="noopener noreferrer" className={link}>Artelo order <ExternalLink className="w-3 h-3" /></a>}
               {track?.url && <a href={track.url} target="_blank" rel="noopener noreferrer" className={link}><Truck className="w-3.5 h-3.5" />Tracking</a>}
             </div>

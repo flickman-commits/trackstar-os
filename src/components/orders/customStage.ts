@@ -66,10 +66,15 @@ export const day = (t?: string | null) => t ? new Date(t).toLocaleDateString('en
 
 export interface TimelineEvent { at: string; label: string; by?: string | null; quote?: string | null; url?: string | null; kind?: string }
 export interface Production { stage: string | null; url: string | null; tracking: { url: string | null; number: string | null; company: string | null }[] }
+/** A standard order's print that went out: the approved render, its picture and files. */
+export interface SentPrint {
+  version: number; approved: boolean; previewUrl: string | null; pdfUrl: string | null; driveUrl: string | null; file: string | null
+  printed: { name: string | null; race: string | null; year: string | number | null; bib: string | null; time: string | null; pace: string | null; date: string | null; weather: string | null }
+}
 
 /** What happened on the order, oldest first (server/domain/orders/timeline.js). */
 export function useTimeline(orderId: string) {
-  const [data, setData] = useState<{ events: TimelineEvent[]; production: Production | null; errors: string[] } | null>(null)
+  const [data, setData] = useState<{ events: TimelineEvent[]; production: Production | null; print?: SentPrint | null; errors: string[] } | null>(null)
   useEffect(() => {
     let live = true
     setData(null)

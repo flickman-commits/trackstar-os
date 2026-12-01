@@ -44,3 +44,35 @@ test('an order sent by hand, before the audit log, still says when it went', () 
   const ev = buildTimeline({ order: { createdAt: '2026-01-02T00:00:00Z', designCompletedAt: '2026-01-20T00:00:00Z', designCompletedBy: { firstName: 'Matt' } }, finals: [{ createdAt: '2026-01-19T00:00:00Z', requester: { firstName: 'Dan' } }] })
   assert.deepEqual(ev.map(e => e.label), ['Ordered', 'Final PDF uploaded', 'Marked sent to production'])
 })
+
+test('a standard order: each render and its review, Drive, Artelo, then shipping', () => {
+  const ev = buildTimeline({
+    order: { orderPlacedAt: '2026-11-01T14:00:00Z', createdAt: '2026-11-01T14:05:00Z' },
+    renders: [
+      { version: 1, status: 'done', createdAt: '2026-11-02T10:00:00Z', finishedAt: '2026-11-02T10:01:00Z', review: 'rejected', reviewNote: 'Name too long', reviewedAt: '2026-11-02T12:00:00Z', reviewer: { firstName: 'Elí' }, requester: null },
+      { version: 2, status: 'done', createdAt: '2026-11-02T12:05:00Z', finishedAt: '2026-11-02T12:06:00Z', review: 'approved', reviewedAt: '2026-11-02T13:00:00Z', reviewer: { firstName: 'Elí' }, deliveredAt: '2026-11-02T13:01:00Z', deliveredPath: 'https://drive.example/f', arteloSentAt: '2026-11-02T13:06:00Z' },
+    ],
+    completions: [{ detail: { via: 'approve' }, createdAt: '2026-11-02T13:00:00Z', user: { firstName: 'Elí' } }],
+    tracking: [{ shippedAt: '2026-11-04T12:00:00Z', company: 'USPS', deliveredAt: '2026-11-07T18:00:00Z' }],
+  })
+  assert.deepEqual(ev.map(e => e.label), [
+    'Ordered', 'Render v1 made', 'Rejected v1', 'Render v2 made', 'Approved v2', 'Saved to Drive', 'Sent to Artelo production', 'Shipped, USPS', 'Delivered',
+  ])
+  assert.equal(ev.find(e => e.label === 'Rejected v1').quote, 'Name too long')
+  assert.equal(ev.find(e => e.label === 'Approved v2').by, 'Elí')
+  assert.equal(ev.find(e => e.label === 'Saved to Drive').url, 'https://drive.example/f')
+})
+
+test('a standard order completed without an approve says how, and a custom order never does', () => {
+  const byHand = buildTimeline({
+    order: { createdAt: '2026-11-01T14:05:00Z' },
+    completions: [{ detail: { via: 'manual' }, createdAt: '2026-11-03T10:00:00Z', user: { firstName: 'Matt' } }],
+  })
+  assert.deepEqual(byHand.map(e => [e.label, e.by || null, e.kind || null]), [['Ordered', null, null], ['Marked completed', 'Matt', 'sent']])
+  const artelo = buildTimeline({ order: { createdAt: '2026-11-01T14:05:00Z' }, completions: [{ detail: { via: 'artelo' }, createdAt: '2026-11-03T10:00:00Z' }] })
+  assert.equal(artelo[1].label, 'Fulfilled in Artelo')
+  const closed = buildTimeline({ order: { createdAt: '2026-11-01T14:05:00Z' }, completions: [{ detail: { via: 'manual', override: true }, createdAt: '2026-11-03T10:00:00Z' }] })
+  assert.equal(closed[1].label, 'Closed by hand')
+  const custom = buildTimeline({ order: { createdAt: '2026-11-01T14:05:00Z', designCompletedAt: '2026-11-03T10:00:00Z' }, completions: [{ detail: { via: 'manual' }, createdAt: '2026-11-03T10:00:00Z' }] })
+  assert.deepEqual(custom.map(e => e.label), ['Ordered', 'Marked sent to production'])
+})

@@ -149,6 +149,8 @@ export default function OrderDetail({
     lastBulkReview.current = bulkReview
   }, [bulkReview, fetchOrders])
   const canChangeFrame = isAdmin && selectedOrder?.source === 'shopify' && selectedOrder.status !== 'completed'
+  // A completed standard (or partner) print: the order view is a record of what went out (SentRecord).
+  const completedStandard = !!selectedOrder && selectedOrder.status === 'completed' && selectedOrder.trackstarOrderType !== 'bulk' && selectedOrder.trackstarOrderType !== 'custom'
 
   const openFrameMenu = async () => {
     if (!selectedOrder || frameBusy) return
@@ -2794,6 +2796,26 @@ Thank you!`
                   Anything that needs a decision, or gives context Eli has
                   to act on, lives here directly under the tags. Ordered by
                   urgency. The bottom of the modal is reference data only. */}
+              {/* A completed standard print reads like a sent custom order: the print
+                  that went out, its files, and every step with its date. The working
+                  panels (research, race data, the render review) are for before. */}
+              {completedStandard && (
+                <div className="space-y-4">
+                  <SentRecord
+                      orderId={selectedOrder.id}
+                      standard
+                      rows={[
+                        ['Runner', selectedOrder.effectiveRunnerName || selectedOrder.runnerName || 'Unknown'],
+                        ['Race', `${selectedOrder.effectiveRaceName || selectedOrder.raceName || ''} ${selectedOrder.effectiveRaceYear || selectedOrder.raceYear || ''}`.trim() || 'Unknown'],
+                        ...(selectedOrder.bibNumber || selectedOrder.officialTime ? [['Bib · time', [selectedOrder.bibNumber, selectedOrder.officialTime].filter(Boolean).join(' · ')] as [string, string]] : []),
+                        ['Size · frame', [selectedOrder.productSize, selectedOrder.frameType ? frameChip(selectedOrder.frameType).label : null].filter(Boolean).join(' · ') || 'N/A'],
+                        ['Photo', selectedOrder.photoPath ? (photoUrl ? <a href={photoUrl} target="_blank" rel="noopener noreferrer" className="text-[#4600D6] hover:underline">On the print</a> : 'On the print') : 'None'],
+                        ['File', generateFilename(selectedOrder)],
+                      ]}
+                    />
+                </div>
+              )}
+              {!completedStandard && (
               <div className="space-y-3 empty:!hidden">
                 {photoError && (
                   <p className="text-[11px] text-red-600">Photo: {photoError}</p>
@@ -3019,12 +3041,14 @@ Thank you!`
                   </div>
                 )}
               </div>
+              )}
 
               {/* === DESKTOP FULL DETAIL VIEW === */}
               {/* Race, year, size, ordered date and the Edit pencil all moved
                   into the Product Details card above. */}
 
               {/* Runner Details — copy-pasteable name + research data, top of stack */}
+              {!completedStandard && (
               <div>
                 {/* Runner and race side by side on desktop. Stacks on
                     narrow screens. Same data, half the vertical space.
@@ -3514,6 +3538,7 @@ Thank you!`
                   )}
                 </div>
               </div>
+              )}
 
               {/* Phone: the decision and previous/next order live in a bar along
                   the bottom, under the thumb at every scroll position. It tells
@@ -3598,9 +3623,11 @@ Thank you!`
                   section header wrapping a card wrapping a label. */}
               {/* Reviewing the automated print is the main action here, so it is big.
                   Once approved, the same spot sends you to Artelo to attach the file. */}
+              {!completedStandard && (
               <div className="space-y-2">
                 <div className="hidden md:block"><DesignReview bulk={selectedOrder.trackstarOrderType === 'bulk'} d={design} arteloOrderUrl={selectedOrder.status !== 'completed' && selectedOrder.trackstarOrderType !== 'bulk' ? selectedOrder.arteloUrl : null} onComplete={selectedOrder.status !== 'completed' ? () => markAsCompleted(selectedOrder.orderNumber) : undefined} /></div>
               </div>
+              )}
 
               </div>
 
