@@ -151,7 +151,7 @@ export async function handOffOpen(userId, { actor } = {}) {
   const threads = await prisma.supportThread.findMany({
     where: { assigneeId: userId, status: { in: ['open', 'waiting', 'escalated'] }, mergedIntoId: null },
     orderBy: { lastMessageAt: 'asc' },
-    select: { id: true, channel: true },
+    select: { id: true, channel: true, filtered: true, lastInboundAt: true },
   })
   if (!threads.length) return { handedOff: 0 }
   const leaver = (await prisma.user.findUnique({ where: { id: userId }, select: { firstName: true } }))?.firstName || 'They'
@@ -163,8 +163,7 @@ export async function handOffOpen(userId, { actor } = {}) {
   const names = Object.fromEntries((await prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, firstName: true } })).map(u => [u.id, u.firstName]))
   const loads = await openLoads()
   for (const t of threads) {
-    const people = peopleBy[t.channel] || []
-    const to = !people.length ? null : rules[t.channel].mode === 'person' ? people[0].userId : pickByShare(people, loads)
+    const to = handOffTarget(t, rules, peopleBy, loads)
     if (to) loads[to] = (loads[to] || 0) + 1
     await prisma.$transaction([
       prisma.supportThread.update({ where: { id: t.id }, data: { assigneeId: to } }),
@@ -172,6 +171,51 @@ export async function handOffOpen(userId, { actor } = {}) {
     ])
   }
   return { handedOff: threads.length }
+}
+
+/**
+ * Who a conversation goes to when its person has left, or null (All open).
+ * Filtered mail and an Instagram thread only our automation has written in
+ * are nobody's work, the way a new one of either is never routed. Pure.
+ */
+export function handOffTarget(thread, rules, peopleBy, loads = {}) {
+  if (thread.filtered || (thread.channel === 'instagram' && !thread.lastInboundAt)) return null
+  const people = peopleBy[thread.channel] || []
+  if (!people.length) return null
+  return rules[thread.channel]?.mode === 'person' ? people[0].userId : pickByShare(people, loads)
+}
+
+/** Still on the Support team: active, with Support or their own conversations (support.own) in their role. */
+export async function onSupportTeam(userId) {
+  if (!userId) return false
+  const u = await prisma.user.findUnique({ where: { id: userId }, select: { isActive: true, role: true, extraRoles: true, extraCaps: true, deniedCaps: true } })
+  if (!u?.isActive) return false
+  return (await can(u, 'support')) || (await can(u, 'support.own'))
+}
+
+/**
+ * A customer wrote on a conversation whose person has left: it and any other
+ * open one still with them go to whoever routing picks. Their closed
+ * conversations keep their name, so the history of who handled what stands;
+ * each one is handed on only when it comes back. Dani's 766 closed ones
+ * reopened under her name, where nobody saw them (Matt, 2026-12-01).
+ */
+export async function handOffIfGone(userId) {
+  if (!userId || await onSupportTeam(userId)) return { handedOff: 0 }
+  return handOffOpen(userId)
+}
+
+/**
+ * The safety net, every five minutes from the support sync: any open
+ * conversation sitting with someone no longer on the team is handed on,
+ * however it got there (reopened by hand, a role changed without the
+ * person being switched off).
+ */
+export async function handOffStranded() {
+  const rows = await prisma.supportThread.findMany({ where: { status: { in: ['open', 'waiting', 'escalated'] }, mergedIntoId: null, assigneeId: { not: null } }, distinct: ['assigneeId'], select: { assigneeId: true } })
+  let handedOff = 0
+  for (const { assigneeId } of rows) handedOff += (await handOffIfGone(assigneeId)).handedOff
+  return { handedOff }
 }
 
 /** The old one-person setter, as a rule on both channels. */

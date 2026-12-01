@@ -3,7 +3,8 @@
  *
  * Runs every 5 minutes from the cron (vercel.json), and on demand when a
  * rep presses Refresh on the Support page. One history.list call when
- * nothing changed. See server/domain/support/mailbox.js. Then the automatic
+ * nothing changed. See server/domain/support/mailbox.js. Then any open
+ * conversation still with someone who left is handed on (routing.js), the automatic
  * "we got your message" goes to new conversations (autoReply.js, when on), and
  * Claude drafts replies for the conversations that need one (draft.js).
  *
@@ -20,6 +21,7 @@ import { refreshTokenIfDue, ensureSubscribed, catchUpIfDue } from '../../../serv
 import { draftPending } from '../../../server/domain/support/draft.js'
 import { sendAutoReplies } from '../../../server/domain/support/autoReply.js'
 import { tagPendingCases } from '../../../server/domain/support/cases.js'
+import { handOffStranded } from '../../../server/domain/support/routing.js'
 
 export default async function handler(req, res) {
   if (setCors(req, res, { methods: 'GET, POST, OPTIONS' })) return
@@ -51,6 +53,13 @@ export default async function handler(req, res) {
     const out = await sync()
     await clearMailboxDownAlert()
     if (out.imported || out.failed) console.log(`[support.sync] ${out.mode}: imported ${out.imported}, failed ${out.failed}`)
+    // Open conversations still with someone who left go to whoever routing picks (routing.js). Never fails the sync.
+    try {
+      const stranded = await handOffStranded()
+      if (stranded.handedOff) console.log(`[support.routing] handed on ${stranded.handedOff} open conversations from people no longer on the team`)
+    } catch (err) {
+      console.warn(`[support.routing] ${err.message}`)
+    }
     // "We got your message" to new conversations, when switched on (autoReply.js). Never fails the sync.
     try {
       const ack = await sendAutoReplies()

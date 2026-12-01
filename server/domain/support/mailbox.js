@@ -36,7 +36,7 @@ import prisma from '../../db.js'
 import { unwrapForward } from './forwards.js'
 import { isForwarder } from './forwarders.js'
 import { oauthClient, originFor, isRevokedToken, buildMime, base64url, newMessageId } from '../sales/gmail.js'
-import { defaultAssigneeId } from './routing.js'
+import { defaultAssigneeId, handOffIfGone } from './routing.js'
 import { isFiltered } from './filters.js'
 import { UserError } from './errors.js'
 import { requireConnection } from '../../lib/connections.js'
@@ -623,6 +623,9 @@ export async function refreshThread(thread, stored, { backfill = false, mailbox 
     data.backfilled = true
   }
   await prisma.supportThread.update({ where: { id: thread.id }, data })
+  // A customer writing on a conversation whose person has left (closed under
+  // their name, now open again): it goes to whoever routing picks, with a note.
+  if (isNewer && !backfill && stored.direction === 'in' && !bounce && thread.assigneeId) await handOffIfGone(thread.assigneeId)
 }
 
 // ---------------------------------------------------------------------------
