@@ -1,16 +1,16 @@
 /**
  * The month-end custom statement: at 10am Eastern on the last day of the month,
- * each designer gets a Slack DM listing the customs the counter has for them
- * (customCounter.js), the rate for each, and the total, and is asked to check
- * it; Matt pays. One message per designer per month (SystemConfig records it).
+ * Matt gets each designer's statement in his Slack DM, to forward: the customs
+ * the counter has for them (customCounter.js), the rate for each, and the
+ * total, written to the designer. Once per month (SystemConfig records it).
  *
- * The Slack bot DMs each designer, found by their email (slackDm); their old
- * SLACK_<FIRSTNAME>_DM_WEBHOOK_URL still works if the bot cannot. A designer
- * it cannot reach is listed in a note to Matt so nobody is skipped quietly.
+ * Why Matt and not the designer: they are guests from another workspace, so
+ * the bot can neither find them by email nor DM them (Oct and Nov 2026 never
+ * arrived). Each statement is its own message, so it forwards whole.
  */
 import prisma from '../../db.js'
 import { customCounter } from './customCounter.js'
-import { slackTo, slackDm, slackText } from '../../lib/slack.js'
+import { slackTo, slackText } from '../../lib/slack.js'
 
 const TZ = 'America/New_York'
 const usd = cents => `$${(cents / 100).toLocaleString('en-US', { minimumFractionDigits: cents % 100 ? 2 : 0, maximumFractionDigits: 2 })}`
@@ -53,29 +53,31 @@ export function statementText(designer, monthLabel) {
 /**
  * Send this month's statements. `force` sends even if not the last day (or
  * already sent), for a test or a resend.
- * @returns {Promise<{ month: string, sent: string[], missingWebhook: string[], skipped?: string }>}
+ * @returns {Promise<{ month: string, sent: string[], failed: string[], skipped?: string }>}
  */
 export async function sendCustomStatements({ now = new Date(), force = false } = {}) {
   const p = etParts(now)
   const month = `${p.year}-${p.month}`
-  if (!force && !isLastDayOfMonth(now)) return { month, sent: [], missingWebhook: [], skipped: 'not the last day of the month' }
-  if (!force && !isTenAmOrLaterEastern(now)) return { month, sent: [], missingWebhook: [], skipped: 'not 10am Eastern yet' }
+  if (!force && !isLastDayOfMonth(now)) return { month, sent: [], failed: [], skipped: 'not the last day of the month' }
+  if (!force && !isTenAmOrLaterEastern(now)) return { month, sent: [], failed: [], skipped: 'not 10am Eastern yet' }
   const key = `custom_statements_sent:${month}`
-  if (!force && await prisma.systemConfig.findUnique({ where: { key } })) return { month, sent: [], missingWebhook: [], skipped: 'already sent' }
+  if (!force && await prisma.systemConfig.findUnique({ where: { key } })) return { month, sent: [], failed: [], skipped: 'already sent' }
 
   const monthLabel = new Date(`${month}-15T12:00:00Z`).toLocaleDateString('en-US', { month: 'long', timeZone: 'UTC' })
   const data = await customCounter(month)
   const sent = []
-  const missingWebhook = []
+  const failed = []
   for (const d of data.designers) {
     if (!d.userId || !d.rateCents || !d.count) continue
-    const user = await prisma.user.findUnique({ where: { id: d.userId }, select: { email: true, firstName: true } })
-    if (await slackDm(user, statementText(d, monthLabel))) sent.push(d.name)
-    else missingWebhook.push(d.name)
+    // A heading, then the statement on its own, so the second forwards as is.
+    const ok = await slackTo('matt', `:page_facing_up: ${monthLabel} custom statement for *${slackText(d.name)}* (${usd(d.payoutCents)}). Forward the next message to them.`)
+      && await slackTo('matt', statementText(d, monthLabel))
+    ;(ok ? sent : failed).push(d.name)
   }
-  if (missingWebhook.length) {
-    await slackTo('admin', `The ${monthLabel} custom statements could not reach ${missingWebhook.join(', ')} in Slack: their TrackstarOS email must match their Slack email for the bot to find them. Settings > Custom Counter has their totals.`)
+  if (failed.length) {
+    await slackTo('admin', `The ${monthLabel} custom statements for ${failed.join(', ')} could not be posted to Matt's DM. Settings > Custom Counter has their totals.`)
   }
-  await prisma.systemConfig.upsert({ where: { key }, update: { value: JSON.stringify({ sent, missingWebhook, at: new Date().toISOString() }) }, create: { key, value: JSON.stringify({ sent, missingWebhook, at: new Date().toISOString() }) } })
-  return { month, sent, missingWebhook }
+  const value = JSON.stringify({ sent, failed, to: 'matt', at: new Date().toISOString() })
+  await prisma.systemConfig.upsert({ where: { key }, update: { value }, create: { key, value } })
+  return { month, sent, failed }
 }
