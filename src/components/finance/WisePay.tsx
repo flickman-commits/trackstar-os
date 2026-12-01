@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
-import { AlertTriangle, Check, Loader2, RefreshCw, RotateCcw, Send, Unlink } from 'lucide-react'
+import { AlertTriangle, Loader2, RotateCcw, Send, Unlink } from 'lucide-react'
 import ActionModal from '@/components/ActionModal'
 import { btnGhost, btnPrimary, chip, chipTone, inputBase, modalCancel, modalPrimary } from '@/lib/ui'
 import { financeApi, usd } from '@/lib/financeApi'
-import type { MonthLine, WisePayee, WisePreview, WiseRecipient, WiseRun, WiseStatus } from '@/types/finance'
-import { card, tableHead } from './bits'
+import type { MonthLine, WisePayee, WisePreview, WiseRun, WiseStatus } from '@/types/finance'
 
 /**
  * Paying the team through Wise (server/domain/finance/wisePay.js): the Send
@@ -166,7 +165,7 @@ export function WiseSendButton({ target, title, onSent }: { target: Target; titl
 }
 
 /** Link someone who has their own Wise account, by Wisetag, email or phone. */
-function WiseAccountForm({ payee, onDone, onCancel }: { payee: WisePayee; onDone: (payees: WisePayee[]) => void; onCancel: () => void }) {
+export function WiseAccountForm({ payee, onDone, onCancel }: { payee: WisePayee; onDone: (payees: WisePayee[]) => void; onCancel: () => void }) {
   const [identifier, setIdentifier] = useState('')
   const [currency, setCurrency] = useState(payee.currency || 'USD')
   const [busy, setBusy] = useState(false)
@@ -185,98 +184,3 @@ function WiseAccountForm({ payee, onDone, onCancel }: { payee: WisePayee; onDone
   )
 }
 
-/**
- * Payouts > Rates: each person's Wise recipient (added in Wise, picked here)
- * and their tax form. Sending through Wise is blocked without both.
- */
-export function WisePayees() {
-  const [payees, setPayees] = useState<WisePayee[] | null>(null)
-  const [recips, setRecips] = useState<WiseRecipient[] | null>(null)
-  const [recipError, setRecipError] = useState<string | null>(null)
-  const [saving, setSaving] = useState<string | null>(null)
-  const [contactFor, setContactFor] = useState<string | null>(null)
-  const loadRecips = useCallback(async () => {
-    setRecipError(null)
-    try { setRecips((await financeApi.wiseRecipients()).recipients) } catch (e) { setRecipError((e as Error).message) }
-  }, [])
-  useEffect(() => {
-    financeApi.wisePayees().then(d => setPayees(d.payees)).catch(e => toast.error((e as Error).message))
-    loadRecips()
-  }, [loadRecips])
-  const save = async (userId: string, fn: () => Promise<{ payees: WisePayee[] }>, done: string) => {
-    setSaving(userId)
-    try { setPayees((await fn()).payees); toast.success(done) } catch (e) { toast.error((e as Error).message) } finally { setSaving(null) }
-  }
-  const rows = (payees || []).filter(p => p.role !== 'admin')
-  return (
-    <div className={`${card} p-4`}>
-      <div className="flex items-start justify-between gap-3 mb-3">
-        <div>
-          <h3 className="text-sm font-semibold text-off-black mb-1">Paying through Wise</h3>
-          <p className="text-[11px] text-off-black/50">Add each person as a recipient in Wise first (bank details stay in Wise), then pick them here. Someone with their own Wise account can be linked by Wisetag, email or phone instead. A Costa Rica recipient needs a CRC IBAN starting with CR. Pay through Wise is blocked until there is a recipient and a tax form on file.</p>
-        </div>
-        <button onClick={loadRecips} className={btnGhost} title="Read the recipient list from Wise again"><RefreshCw className="w-3.5 h-3.5" /></button>
-      </div>
-      {recipError && <p className="mb-2 text-xs text-amber-800">Could not read recipients from Wise: {recipError}</p>}
-      {recips && (
-        <p className={`mb-2 text-[11px] ${recips.length ? 'text-off-black/50' : 'text-amber-800'}`}>
-          {recips.length
-            ? `${recips.length} recipient${recips.length === 1 ? '' : 's'} on the Wise business profile: ${recips.map(r => r.name).join(', ')}.`
-            : 'Wise has no recipients on the business profile yet. Add them while switched to the business account in Wise (not your personal one), then refresh.'}
-        </p>
-      )}
-      {!payees ? <Loader2 className="w-4 h-4 animate-spin text-off-black/30" /> : (
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs">
-            <thead><tr className="border-b border-border-gray"><th className={`py-1.5 text-left ${tableHead}`}>Person</th><th className={`py-1.5 text-left ${tableHead}`}>Wise recipient</th><th className={`py-1.5 text-left ${tableHead}`}>Currency</th><th className={`py-1.5 text-left ${tableHead}`}>Tax form</th></tr></thead>
-            <tbody>{rows.map(p => {
-              const linkedMissing = p.recipientId && !p.wiseAccount && recips && !recips.some(r => r.id === p.recipientId)
-              return (
-                <tr key={p.userId} className="border-b border-border-gray/60 last:border-0">
-                  <td className="py-1.5 pr-3 font-medium whitespace-nowrap">{p.name}</td>
-                  <td className="py-1.5 pr-3">
-                    {contactFor === p.userId ? (
-                      <WiseAccountForm payee={p} onCancel={() => setContactFor(null)} onDone={list => { setPayees(list); setContactFor(null) }} />
-                    ) : p.wiseAccount ? (
-                      <span className="inline-flex items-center gap-1.5">
-                        <span>{p.recipientName} <span className="text-off-black/45">· Wise account</span></span>
-                        <button title="Unlink" disabled={saving === p.userId} onClick={() => save(p.userId, () => financeApi.wiseLink(p.userId, null), 'Unlinked')} className={btnGhost}><Unlink className="w-3.5 h-3.5" /></button>
-                      </span>
-                    ) : recips ? (
-                      <select value={p.recipientId || ''} disabled={saving === p.userId}
-                        onChange={e => save(p.userId, () => financeApi.wiseLink(p.userId, e.target.value || null), e.target.value ? 'Recipient linked' : 'Recipient unlinked')}
-                        className={`${inputBase} py-1 max-w-[280px]`}>
-                        <option value="">Not linked</option>
-                        {linkedMissing && <option value={p.recipientId!}>{p.recipientName || p.recipientId} (not in Wise list)</option>}
-                        {recips.map(r => <option key={r.id} value={r.id} disabled={!!r.problem}>{r.name} · {r.currency} · {r.summary}{r.problem ? ' (not usable)' : ''}</option>)}
-                      </select>
-                    ) : <span className="text-off-black/60">{p.recipientName || 'Not linked'}</span>}
-                    {contactFor !== p.userId && !p.wiseAccount && (
-                      <button onClick={() => setContactFor(p.userId)} className={`${btnGhost} mt-1 text-[11px]`} title="They have their own Wise account: link them by Wisetag, email or phone">Has a Wise account?</button>
-                    )}
-                  </td>
-                  <td className="py-1.5 pr-3 text-off-black/60">{p.currency ? `${p.currency}${p.country ? ` · ${p.country}` : ''}` : '–'}</td>
-                  <td className="py-1.5">
-                    <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                      <select value={p.taxFormType || ''} disabled={saving === p.userId}
-                        onChange={e => save(p.userId, () => financeApi.wiseTaxForm(p.userId, e.target.value || null, Boolean(e.target.value) && p.taxFormOnFile), 'Tax form saved')}
-                        className={`${inputBase} py-1 w-28`}>
-                        <option value="">None</option><option value="W-9">W-9</option><option value="W-8BEN">W-8BEN</option>
-                      </select>
-                      <label className={`inline-flex items-center gap-1 ${p.taxFormType ? '' : 'opacity-40'}`}>
-                        <input type="checkbox" checked={p.taxFormOnFile} disabled={!p.taxFormType || saving === p.userId}
-                          onChange={e => save(p.userId, () => financeApi.wiseTaxForm(p.userId, p.taxFormType, e.target.checked), e.target.checked ? 'Marked on file' : 'Marked not on file')} />
-                        On file
-                      </label>
-                      {p.taxFormOnFile && <Check className="w-3.5 h-3.5 text-emerald-600" />}
-                    </span>
-                  </td>
-                </tr>
-              )
-            })}</tbody>
-          </table>
-        </div>
-      )}
-    </div>
-  )
-}
