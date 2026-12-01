@@ -65,3 +65,35 @@ export function paidPhotoMissing(order, photosOnOrder = 0) {
     .reduce((n, li) => n + Number(li.current_quantity ?? li.quantity ?? 1), 0)
   return paid > Math.max(withPhoto, photosOnOrder)
 }
+
+const propValue = (li, name) => String((li?.properties || []).find(p => p?.name === name)?.value || '').trim()
+const photoKeyOf = li => propValue(li, '_photo_path') || propValue(li, '_photo_later')
+const units = li => Number(li.current_quantity ?? li.quantity ?? 1)
+
+/**
+ * Photo Add-On charges on a Shopify order that no print uses: an add-on whose
+ * photo no print on the order carries, or a second unit for a photo already
+ * paid. Order 12352 (Nov 2026) paid $20 twice: once for the photo on its
+ * print, once for an earlier upload the customer swapped out in the cart.
+ * The theme now tidies the cart before checkout (trackstar-photo-addon-sweep.js);
+ * this catches any that still get through, so support refunds it before the
+ * customer has to ask. An add-on with no photo key (added by hand in an order
+ * edit) cannot be judged and is left alone; paidPhotoMissing covers those.
+ * @returns {{ photo: string, units: number, price: string|null }[]}
+ */
+export function strayPhotoAddons(lineItems) {
+  const items = (Array.isArray(lineItems) ? lineItems : []).filter(li => !isRemovedLineItem(li) && units(li) > 0)
+  const printed = new Set(items.filter(li => !isPhotoAddonLineItem(li)).map(photoKeyOf).filter(Boolean))
+  const charged = new Map()
+  const out = []
+  for (const li of items) {
+    if (!isPhotoAddonLineItem(li)) continue
+    const photo = photoKeyOf(li)
+    if (!photo) continue
+    const seen = charged.get(photo) || 0
+    const extra = printed.has(photo) ? Math.max(0, seen + units(li) - 1) - Math.max(0, seen - 1) : units(li)
+    charged.set(photo, seen + units(li))
+    if (extra > 0) out.push({ photo, units: extra, price: li.price ?? null })
+  }
+  return out
+}

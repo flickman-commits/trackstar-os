@@ -24,6 +24,7 @@ import { incrementCustomersServed, syncCustomersServedToShopify, getCountedOrder
 import { isExpeditedShipping } from './lib/shipping.js'
 import { fetchWithTimeout } from './lib/fetchWithTimeout.js'
 import { slackTo, slackDm, slackLink, slackText } from './lib/slack.js'
+import { strayPhotoAddons } from './domain/orders/photoPayment.js'
 import { buildShopifyMatchMap, buildEtsyMatchMap, isRushAddonLineItem, isRemovedLineItem, isFreeLineItem, normalizeShopifyLines } from './lib/lineItemMatching.js'
 import { isBulkShopifyOrder } from './domain/bulk/shopifyBulk.js'
 import { assigneeForNewOrder, isAutoAssignee, endExpiredShifts } from './domain/orders/assignment.js'
@@ -1631,6 +1632,10 @@ export async function processOrders(options = {}) {
                 await prisma.orderComment.create({ data: { orderId: createdOrder.id, text: 'The order came in with a photo reference that is not a photo uploaded through our site, so it was imported without a photo. Ask the customer to upload it from Manage your order if they meant to add one.', authorName: 'Trackstar' } }).catch(() => {})
               }
 
+              // Charged for a photo no print uses (12352): flag it once per
+              // Shopify order, so support refunds it before the customer asks.
+              if (orderSource === 'shopify') await flagStrayPhotoAddons(prisma, createdOrder, lineItemShopifyData, log).catch(e => log(`[processOrders] Could not check ${order.orderId} for stray photo add-ons: ${e.message}`))
+
               results.imported++
               orderResult.action = 'imported'
               orderResult.raceName = raceName
@@ -1832,3 +1837,26 @@ export async function processOrders(options = {}) {
 }
 
 export default processOrders
+
+const STRAY_NOTE = 'Charged for a photo no print uses'
+
+/**
+ * A new Shopify order carrying Photo Add-On charges that no print on it uses
+ * (photoPayment.js strayPhotoAddons): a note on the print and a line in
+ * #customer-support, once per order. Nothing is refunded automatically; a
+ * person checks the order and refunds the stray add-on in Shopify.
+ */
+async function flagStrayPhotoAddons(prisma, row, shopifyOrderData, log = () => {}) {
+  const stray = strayPhotoAddons(shopifyOrderData?.line_items)
+  if (!stray.length) return
+  const already = await prisma.orderComment.findFirst({ where: { text: { startsWith: STRAY_NOTE }, order: { parentOrderNumber: row.parentOrderNumber } }, select: { id: true } })
+  if (already) return
+  const n = stray.reduce((t, x) => t + x.units, 0)
+  const dollars = stray.reduce((t, x) => t + (Number(x.price) || 0) * x.units, 0)
+  const amount = dollars ? ` ($${dollars.toFixed(2)})` : ''
+  const text = `${STRAY_NOTE}: ${n} Photo Add-On${n === 1 ? '' : 's'}${amount} on this order ${n === 1 ? 'is' : 'are'} for a photo no print carries, most likely an upload the customer swapped out in the cart. Check the order in Shopify and refund the extra add-on.`
+  await prisma.orderComment.create({ data: { orderId: row.id, authorName: 'Trackstar', text } })
+  const displayNum = shopifyOrderData?.name || `#${row.parentOrderNumber}`
+  await slackTo('support', `${displayNum}: ${text}`).catch(() => false)
+  log(`[processOrders] ${row.parentOrderNumber}: ${n} stray Photo Add-On${n === 1 ? '' : 's'} flagged`)
+}
