@@ -217,6 +217,22 @@ export class RTRTScraper extends BaseScraper {
    *   throws, because a missing time must not take down a lookup that
    *   otherwise succeeded.
    */
+  /**
+   * The pid holding this entrant's result in one course. Someone entered in
+   * two races of a weekend is one profile with a sku per race, and each race
+   * keeps its own splits under its sku's guestpid: Coast Guard 2026 bib 4134's
+   * profile pid R2XET9YZ holds his 5K (21:01), his marathon (3:43:11) is under
+   * R7DXWNE4. Reading the profile pid printed the 5K as his marathon. The
+   * profile pid when there is no such sku (one race, or no course chosen).
+   */
+  _pidFor(profile, courseId) {
+    const want = String(courseId || '').toLowerCase()
+    if (!want) return profile?.pid
+    const sku = Object.values(profile?._race_skus || {}).find(k => String(k?.course || '').toLowerCase() === want)
+    const guest = sku && String(sku.guestpid || '').trim()
+    return guest && guest !== '0' ? guest : profile?.pid
+  }
+
   async _resolveFinish(pid, distanceMiles) {
     const EMPTY = { time: null, pace: null, label: null }
     if (!pid) return EMPTY
@@ -375,7 +391,8 @@ export class RTRTScraper extends BaseScraper {
         // every one of them look like a DNF. There are only ever a handful of
         // exact-name collisions, so resolving them in parallel is cheap.
         const resolved = await Promise.all(matches.map(async m => {
-          const { time, pace, label } = await this._resolveFinish(m.pid, eventFor(m).distance)
+          const ev = eventFor(m)
+          const { time, pace, label } = await this._resolveFinish(this._pidFor(m, this.config.courseMap?.[ev.key]), ev.distance)
           return {
             name: m.name || `${m.fname || ''} ${m.lname || ''}`.trim(),
             bib: m.bib || null,
@@ -396,7 +413,7 @@ export class RTRTScraper extends BaseScraper {
 
       const profile = matches[0]
       const fullName = profile.name || `${profile.fname || ''} ${profile.lname || ''}`.trim()
-      const pid = profile.pid
+      const pid = this._pidFor(profile, this.config.courseMap?.[resolvedEvent.key])
 
       const { time, pace, label } = await this._resolveFinish(pid, resolvedDistance)
       // The finish split names the course they actually crossed. It overrides
@@ -479,6 +496,7 @@ export class RTRTScraper extends BaseScraper {
       let profile = hits[0]
       let resolvedEventType = this.config.defaultEventType || 'Marathon'
       let resolvedDistance = this.config.distanceMiles || 26.2
+      let resolvedCourse = null
       if (this.config.courseMap) {
         const sold = this._soldMiles()
         const kept = hits.filter(p => !this._ranOnlyUnsoldDistances(p.course, sold))
@@ -491,12 +509,14 @@ export class RTRTScraper extends BaseScraper {
           if (courseId && String(profile.course || '').toLowerCase().split(',').map(t => t.trim()).includes(courseId)) {
             resolvedEventType = this.config.eventLabels?.[key] || key
             resolvedDistance = this.config.distances?.[key] || resolvedDistance
+            resolvedCourse = courseId
             break
           }
         }
       }
 
-      const { time, pace, label, miles: finishMiles } = await this._resolveFinish(profile.pid, resolvedDistance)
+      const coursePid = this._pidFor(profile, resolvedCourse)
+      const { time, pace, label, miles: finishMiles } = await this._resolveFinish(coursePid, resolvedDistance)
       if (label && label !== resolvedEventType) resolvedEventType = label
       // The finish split is what they actually ran: a half registrant who
       // crossed the 5K finish is still a 5K, and that print is not sold.
@@ -516,8 +536,8 @@ export class RTRTScraper extends BaseScraper {
         eventType: resolvedEventType,
         yearFound: this.year,
         researchNotes: null,
-        resultsUrl: profile.pid
-          ? `https://track.rtrt.me/e/${this.eventId}#/tracker/${profile.pid}`
+        resultsUrl: coursePid
+          ? `https://track.rtrt.me/e/${this.eventId}#/tracker/${coursePid}`
           : `https://track.rtrt.me/e/${this.eventId}#/dashboard`,
         rawData: profile
       }

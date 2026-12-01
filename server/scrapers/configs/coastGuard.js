@@ -8,6 +8,10 @@
  * alaska.athlinks.com/Events/Race/Api/Find?term=Coast%20Guard%20Marathon.
  * Their courses include virtual, hand cycle and wheelchair versions of each
  * distance, so courseMap keeps only the plain "Marathon" and "Half Marathon".
+ * The Athlinks copy is the timer's own (Timing is Everything; the RTRT live
+ * tracker TLMR-US-COAST-GUARD-<year> sends people there for official
+ * results). RTRT keeps fractions and prints pace a second higher (2026 bib
+ * 4134: RTRT 03:43:10.537 and 8:32, official 3:43:11 and 8:31).
  * No date rule, every year pinned.
  */
 export default {
