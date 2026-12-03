@@ -66,7 +66,11 @@ export function printBlockers(race) {
   if (!race.raceDate) out.push('Race has no date')
   else if (!dateVerified(race)) out.push(race.raceDateSourceUrl || race.raceDateEvidence ? 'Race date is suggested but not verified yet (confirm it against its sources)' : 'Race date is not verified (no source on file)')
   else if (new Date(race.raceDate).getTime() > Date.now()) out.push('Race has not happened yet')
-  if (!race.location) out.push('Race has no location, so weather cannot be computed')
+  // The location is only how weather gets computed. Weather already on the row
+  // (computed earlier, or entered by hand with a source and confirmed) prints
+  // without it. Lake Placid Ironman 2026's sample (Dec 2026) sat behind this
+  // with Sunny 60F confirmed.
+  if (!race.location && !(race.weatherTemp && race.weatherCondition)) out.push('Race has no location, so weather cannot be computed')
   if (!race.weatherTemp || !race.weatherCondition) { if (race.raceDate && new Date(race.raceDate).getTime() <= Date.now()) out.push('Weather has not been computed') }
   else if (weatherSetEarly(race)) out.push(WEATHER_SET_EARLY)
   else if (!race.weatherConfirmedAt) out.push('Weather is calculated but not confirmed yet')

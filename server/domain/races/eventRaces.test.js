@@ -57,3 +57,11 @@ test('a half print reads the half row, and waits when that row is missing', () =
   assert.equal(missing.raceName, 'Philadelphia Marathon / 8K')
   assert.ok(printBlockers(missing).includes('Race has no date'))
 })
+
+test('a race with no location prints once its weather is on the row and confirmed', () => {
+  // Lake Placid Ironman 2026 (Dec 2026): weather entered by hand with a source, no location on the row.
+  const base = { ...verifiedDate, location: null, raceDate: new Date('2026-07-19T00:00:00Z') }
+  assert.ok(printBlockers(base).includes('Race has no location, so weather cannot be computed'))
+  const withWeather = { ...base, weatherTemp: '60°F', weatherCondition: 'sunny', weatherFetchedAt: new Date('2026-12-02T12:00:00Z'), weatherConfirmedAt: new Date('2026-12-02T12:00:10Z') }
+  assert.deepEqual(printBlockers(withWeather), [])
+})
