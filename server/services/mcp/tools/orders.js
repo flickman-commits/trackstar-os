@@ -20,7 +20,8 @@ export const DESIGN_STATUSES = ['not_started', 'in_progress', 'awaiting_review',
 export function openWhere(type) {
   if (type === 'custom') return { ...OPEN_CUSTOM }
   if (type === 'race_partner') return { trackstarOrderType: 'race_partner', designStatus: { notIn: ['sent_to_production', 'approved_by_customer'] } }
-  return { trackstarOrderType: 'standard', status: { not: 'completed' } }
+  // A completed order Artelo is still holding has not printed: still open.
+  return { trackstarOrderType: 'standard', AND: [{ OR: [{ status: { not: 'completed' } }, { arteloHold: { not: null } }] }] }
 }
 
 /** The number a person quotes: Shopify's display name, else the parent id. */

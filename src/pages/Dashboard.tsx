@@ -947,7 +947,9 @@ export default function Dashboard() {
     // Standard view: filter by status; expedited orders pinned to top, then oldest order first,
     // so the queue is worked in the order customers placed them.
     const fulfillOrders = typeFiltered.filter(o =>
-      o.status === 'flagged' || o.status === 'ready' || o.status === 'pending' || o.status === 'missing_year'
+      o.status === 'flagged' || o.status === 'ready' || o.status === 'pending' || o.status === 'missing_year' ||
+      // Marked complete here, still held in Artelo (billing, address): not printed yet.
+      (o.status === 'completed' && o.pipeline?.stage === 'action')
     )
     const p = sortPrefs.standard
     return fulfillOrders.sort((a, b) => {
@@ -978,7 +980,7 @@ export default function Dashboard() {
       return typeFiltered.filter(o => o.designStatus === 'sent_to_production' || !!customEnded(o))
     }
     // Standard: the search's matches from the server; otherwise the completed pages.
-    const done = typeFiltered.filter(o => o.status === 'completed')
+    const done = typeFiltered.filter(o => o.status === 'completed' && o.pipeline?.stage !== 'action')
     if (searchQuery.trim()) return [...done, ...searchDone.filter(o => !done.some(d => d.id === o.id)).filter(byPerson)]
     // Just completed here (still in the open list until the refresh) goes on top.
     const paged = completedPage.filter(o => (o.trackstarOrderType || 'standard') === 'standard').filter(byPerson)

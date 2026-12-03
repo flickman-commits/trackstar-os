@@ -202,11 +202,14 @@ export default async function handler(req, res) {
     if (ids.length) whereClause.id = { in: ids }
     const openOnly = req.query.scope === 'open' && !number
     let completedCount = null
+    // A completed order Artelo is still holding (billing, address) has not
+    // printed, so it stays in the open list, in Action (pipeline.js).
+    const stillOpen = { OR: [{ status: { not: 'completed' } }, { arteloHold: { not: null } }] }
     if (openOnly && ids.length) {
-      whereClause.status = { not: 'completed' }
+      whereClause.AND = [...(whereClause.AND || []), stillOpen]
     } else if (openOnly) {
-      completedCount = await prisma.order.count({ where: { ...whereClause, status: 'completed' } })
-      whereClause.status = { not: 'completed' }
+      completedCount = await prisma.order.count({ where: { ...whereClause, status: 'completed', arteloHold: null } })
+      whereClause.AND = [...(whereClause.AND || []), stillOpen]
     }
     // ?scope=completed&skip=100: completed orders a page at a time, newest
     // first, for the bottom of the standard queue's All (loaded as you scroll).
