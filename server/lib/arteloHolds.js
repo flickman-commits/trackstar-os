@@ -1,15 +1,17 @@
 /**
- * Artelo's hold names, in our words. Artelo calls Trackstar its "customer",
- * so "Customer Unpaid" means Artelo could not charge OUR account for the
- * print, not that the shopper did not pay (they pay us at checkout). Used by
- * the Slack alert (orders/arteloMismatch.js) and the Action queue (pipeline.js).
+ * Artelo's hold names, in our words. Used by the Slack alert
+ * (orders/arteloMismatch.js) and the Action queue (pipeline.js).
  */
 export function arteloHoldText(hold) {
   const h = String(hold || '')
+  // "Customer Unpaid": Artelo waits until the Shopify order reads paid. A
+  // shop order is paid at checkout, so this is an open invoice: an at-cost
+  // sample, an order edit, a balance (5859, an at-cost sample invoice unpaid
+  // since Oct 2026, read here as our card failing until Matt checked Shopify).
   if (/unpaid/i.test(h)) return {
-    label: 'Artelo billing failed',
-    why: 'Artelo could not charge Trackstar\'s card for this print (our Artelo billing, not the customer: they paid at checkout)',
-    fix: 'Artelo could not charge Trackstar\'s card for this print. This is our Artelo billing, not the customer (they paid at checkout). Fix the payment method in Artelo\'s billing settings and retry the charge; it prints once Artelo is paid.',
+    label: 'Artelo: waiting on payment',
+    why: 'Artelo holds it until the Shopify order is paid (an invoice still open: an at-cost sample, an edit or a balance)',
+    fix: 'Artelo holds this until the Shopify order is paid. Open it in Shopify: an open invoice prints once it is paid, so resend it or cancel the order. If Shopify shows it paid in full, check the payment method in Artelo\'s billing settings.',
   }
   if (/address/i.test(h)) return {
     label: 'Artelo: address review',

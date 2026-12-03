@@ -16,9 +16,9 @@ test('a race counts as run unless it is clearly ahead', () => {
 })
 
 test('an order marked complete but held in Artelo is in Action, not Done', () => {
-  // Matt, 2026-12-03: completed here, billing failed in Artelo, read as Done.
+  // Matt, 2026-12-03: completed here, held in Artelo for payment, read as Done.
   const p = pipelineFor({ order: { status: 'completed', arteloHold: 'Customer Unpaid' } })
   assert.equal(p.stage, 'action')
-  assert.equal(p.reason, 'Artelo billing failed')
+  assert.equal(p.reason, 'Artelo: waiting on payment')
   assert.equal(pipelineFor({ order: { status: 'completed', arteloHold: null } }).stage, 'done')
 })
