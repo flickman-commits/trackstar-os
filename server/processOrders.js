@@ -779,6 +779,7 @@ const CATCH_UP_PAGES = 8
 async function missedPendingOrders(prisma, seen) {
   const seenIds = new Set(seen.map(o => String(o.orderId)))
   const waiting = []
+  let complete = false
   for (let page = 0; page < CATCH_UP_PAGES; page++) {
     const params = new URLSearchParams({ limit: '100', offset: String(page * 100), allOrders: 'true' })
     params.append('statuses', 'PendingFulfillmentAction')
@@ -788,14 +789,14 @@ async function missedPendingOrders(prisma, seen) {
     const body = await res.json()
     const rows = Array.isArray(body) ? body : (body.orders || [])
     waiting.push(...rows.filter(o => !seenIds.has(String(o.orderId))))
-    if (rows.length < 100) break
+    if (rows.length < 100) { complete = true; break }
   }
-  if (!waiting.length) return { missed: [], waiting }
+  if (!waiting.length) return { missed: [], waiting, complete }
   const ids = [...new Set(waiting.map(o => String(o.orderId)))]
   const have = new Set((await prisma.order.findMany({ where: { parentOrderNumber: { in: ids } }, select: { parentOrderNumber: true }, distinct: ['parentOrderNumber'] })).map(o => o.parentOrderNumber))
   // Bulk prints reach Artelo from the Bulk tab and have their own rows; a replacement ("-R1") is not a new order.
   const missed = waiting.filter(o => !have.has(String(o.orderId)) && !/^BULK-/i.test(String(o.orderId)) && !/-R\d*$/.test(String(o.orderId)) && !o.isTestOrder)
-  return { missed, waiting }
+  return { missed, waiting, complete }
 }
 
 export async function processOrders(options = {}) {
@@ -883,10 +884,14 @@ export async function processOrders(options = {}) {
     // weeks (Matt, 2026-11-21). So once an hour, and on a manual run, read
     // every order still waiting in Artelo and take the ones we have never seen.
     let stillWaiting = []
+    // Only a complete read of Artelo's waiting orders can clear old holds.
+    let catchUpOk = false
     if (options.catchUp ?? new Date().getMinutes() < 10) {
       try {
-        const { missed, waiting } = await missedPendingOrders(prisma, allOrders)
+        const { missed, waiting, complete } = await missedPendingOrders(prisma, allOrders)
         stillWaiting = waiting
+        // Every page read to the end: the list is all of Artelo's waiting orders.
+        catchUpOk = complete
         if (missed.length) {
           log(`[processOrders] Catch-up: ${missed.length} waiting Artelo order(s) past the newest 100 and not in the tool: ${missed.map(o => o.orderId).join(', ')}`)
           allOrders.push(...missed)
@@ -900,7 +905,10 @@ export async function processOrders(options = {}) {
       .then(r => { if (r.pulledBack.length) log(`[processOrders] Held in Artelo after sending: ${r.pulledBack.map(p => p.number).join(', ')}`) })
       .catch(e => log(`[processOrders] Pull-back check failed: ${e.message}`))
     // Address review, unpaid: Artelo holds these until a person acts there. Tell Slack once.
-    await alertArteloHolds(allOrders, { link: arteloOrderUrl }).catch(e => log(`[processOrders] Artelo hold check failed: ${e.message}`))
+    // With the hourly catch-up's list too, so a hold on an order past the newest
+    // 100 is seen; and then the list is every waiting order, so a hold that
+    // cleared on an older order clears here too.
+    await alertArteloHolds([...allOrders, ...stillWaiting], { link: arteloOrderUrl, everyWaiting: catchUpOk }).catch(e => log(`[processOrders] Artelo hold check failed: ${e.message}`))
 
     // Count ALL new Artelo orders (regardless of status) for the "customers served" counter.
     // This catches manual orders that go straight to "received"/"in production" and never

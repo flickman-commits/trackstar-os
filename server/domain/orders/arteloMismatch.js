@@ -164,7 +164,7 @@ export const rowsForArteloIds = ids => ({ OR: [{ parentOrderNumber: { in: ids } 
  * order arrives, so each hold is caught within minutes and told once.
  * @param {object[]} arteloOrders - the import's page of Artelo orders
  */
-export async function alertArteloHolds(arteloOrders, { link } = {}) {
+export async function alertArteloHolds(arteloOrders, { link, everyWaiting = false } = {}) {
   const holds = (arteloOrders || []).filter(o => o.status === 'PendingFulfillmentAction' && o.productionStatus && !OUR_STEP.includes(o.productionStatus))
   // Our rows carry the hold for the Action queue; one that cleared in Artelo clears here.
   const holdIds = new Set(holds.map(o => String(o.orderId)))
@@ -174,6 +174,10 @@ export async function alertArteloHolds(arteloOrders, { link } = {}) {
   // Gone to production: whatever held it is over.
   const sent = (arteloOrders || []).filter(o => !holdIds.has(String(o.orderId)) && o.status !== 'PendingFulfillmentAction').map(o => String(o.orderId))
   if (sent.length) await prisma.order.updateMany({ where: { AND: [rowsForArteloIds(sent), { NOT: { arteloHold: null } }] }, data: { arteloHold: null } })
+  // The list holds every order still waiting in Artelo (the hourly catch-up):
+  // a hold not in it was cleared there, however old the order. Our own steps
+  // (Missing Designs, Pending Approval) are stamped elsewhere and left alone.
+  if (everyWaiting) await prisma.order.updateMany({ where: { AND: [{ NOT: { arteloHold: null } }, { arteloHold: { notIn: OUR_STEP } }, { NOT: rowsForArteloIds([...holdIds]) }] }, data: { arteloHold: null } })
   if (!holds.length) return { holds: 0, alerted: 0 }
   const row = await prisma.systemConfig.findUnique({ where: { key: HOLDS_KEY } })
   let told = []

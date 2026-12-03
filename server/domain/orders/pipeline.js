@@ -129,12 +129,15 @@ function computePipeline({ order, research, race, render, hasScraper, templates,
   const year = order.yearOverride ?? order.raceYear
   const stage = (s, reason, extra = {}) => ({ stage: s, reason, ...extra })
 
-  if (order.status === 'completed') return stage('done', 'Completed')
-  if (order.status === 'flagged') return stage('action', 'Flagged', { kind: 'data', fix: order.flagReason || 'This order was flagged. Resolve the flag.' })
   // Artelo is holding it (server/domain/orders/arteloMismatch.js): nothing
   // prints until someone acts there, whatever the tool thinks of the design.
+  // Ahead of Completed: an order marked complete here and held in Artelo (its
+  // billing failed, an address to review) has not printed, and read as Done,
+  // so nobody saw it (Matt, 2026-12-03).
   if (order.arteloHold === 'Missing Designs') return stage('action', 'Not sent in Artelo', { kind: 'artelo', fix: 'This was marked complete, but Artelo still has the order as Missing Designs. Attach the design in Artelo (or Send to production if it was approved here), then complete it.' })
   if (order.arteloHold) { const h = arteloHoldText(order.arteloHold); return stage('action', h.label, { kind: 'artelo', fix: h.fix }) }
+  if (order.status === 'completed') return stage('done', 'Completed')
+  if (order.status === 'flagged') return stage('action', 'Flagged', { kind: 'data', fix: order.flagReason || 'This order was flagged. Resolve the flag.' })
 
   // We asked the customer something (Support has the conversation waiting on
   // them): nothing to review or fix until they answer. An approved print
