@@ -72,8 +72,8 @@ export default function OffersTab({ onCount }: { onCount?: (n: number) => void }
           </Section>
         )}
         {offers.codes.length > 0 && (
-          <Section title="Codes anyone can use" grid>
-            {offers.codes.map(o => <Row key={o.id || o.title} code={o.code || o.title} big={o.summary || o.title} sub={`${ends(o.endsAt)}${o.usageLimit ? ` · ${o.usageLimit} uses in all` : ''}`} live />)}
+          <Section title="Store-wide codes, anyone can use">
+            {offers.codes.map(o => <Row key={o.id || o.title} code={o.code || o.title} big={o.summary || o.title} sub={ends(o.endsAt)} live />)}
           </Section>
         )}
         {soon.length > 0 && <Section title="Starting soon">{soon.map(o => <Row key={o.key} big={o.title} sub={o.sub} />)}</Section>}

@@ -5,10 +5,12 @@
  *
  *   automatic   Shopify automatic discounts (buy one get one 25% off):
  *               what checkout applies with no code. Read live.
- *   codes       Shopify codes anyone can use (a race's code, a partner's
- *               code). Read live. The one-use codes are left out: a rep's
- *               personal codes (JANE-15) and Klaviyo's batches, which are
- *               listed once per kind (WELCOME, FRIEND, CELEBRATE) instead.
+ *   codes       Shopify codes that work store-wide for anyone: no use limit
+ *               and not tied to particular products. Read live. Codes made
+ *               for one group are left out (Matt, 2026-12-04): a race's code
+ *               (MISSISSIPPI), a partner's or charity's (ZEROCANCER-15), a
+ *               giveaway winner's, a rep's personal code (JANE-15). Klaviyo's
+ *               batches are listed once per kind (WELCOME, FRIEND, CELEBRATE).
  *   site        offers only the theme runs (free US shipping over $100, a
  *               gift with purchase like Black Friday's): not discounts in
  *               Shopify, so an admin lists them here, with dates.
@@ -23,8 +25,6 @@ import { UserError } from './errors.js'
 const SITE_KEY = 'support_site_offers'
 const ENDED_DAYS = 14
 const CACHE_MS = 5 * 60 * 1000
-/** A code with this many uses or more (or no limit) is one anyone can use. */
-const PUBLIC_MIN_USES = 20
 
 const FIELDS = `
   __typename
@@ -32,8 +32,8 @@ const FIELDS = `
   ... on DiscountAutomaticBxgy { title status startsAt endsAt summary }
   ... on DiscountAutomaticFreeShipping { title status startsAt endsAt summary }
   ... on DiscountAutomaticApp { title status startsAt endsAt }
-  ... on DiscountCodeBasic { title status startsAt endsAt summary usageLimit appliesOncePerCustomer codesCount { count } codes(first: 1) { nodes { code } } }
-  ... on DiscountCodeBxgy { title status startsAt endsAt summary usageLimit appliesOncePerCustomer codesCount { count } codes(first: 1) { nodes { code } } }
+  ... on DiscountCodeBasic { title status startsAt endsAt summary usageLimit appliesOncePerCustomer codesCount { count } codes(first: 1) { nodes { code } } customerGets { items { __typename } } }
+  ... on DiscountCodeBxgy { title status startsAt endsAt summary usageLimit appliesOncePerCustomer codesCount { count } codes(first: 1) { nodes { code } } customerGets { items { __typename } } }
   ... on DiscountCodeFreeShipping { title status startsAt endsAt summary usageLimit appliesOncePerCustomer codesCount { count } codes(first: 1) { nodes { code } } }
   ... on DiscountCodeApp { title status startsAt endsAt usageLimit appliesOncePerCustomer codesCount { count } codes(first: 1) { nodes { code } } }`
 
@@ -52,8 +52,9 @@ const clean = s => String(s || '').replace(/\s*•\s*/g, ' · ').trim()
 
 /**
  * One Shopify discount, sorted into what the Offers tab shows. Pure.
- *   { kind: 'automatic' | 'code' | 'email' | 'personal', ... }
- * personal: a code for one person (JANE-15, a gift card stand-in); never listed.
+ *   { kind: 'automatic' | 'code' | 'email' | 'group', ... }
+ * code: store-wide, for anyone (no use limit, not tied to particular products).
+ * group: made for one race, partner, charity, winner or person; never listed.
  */
 export function classifyDiscount(node) {
   const d = node?.discount || node || {}
@@ -64,9 +65,9 @@ export function classifyDiscount(node) {
   const count = d.codesCount?.count ?? 1
   if (batch || count > 1) return { ...base, kind: 'email', family: (batch ? batch[1] : base.title).trim().toUpperCase() }
   const code = d.codes?.nodes?.[0]?.code || base.title
-  const uses = d.usageLimit
-  if (uses == null || uses >= PUBLIC_MIN_USES) return { ...base, kind: 'code', code, usageLimit: uses ?? null }
-  return { ...base, kind: 'personal', code }
+  const forProducts = d.customerGets?.items?.__typename === 'DiscountProducts'
+  if (d.usageLimit == null && !forProducts) return { ...base, kind: 'code', code }
+  return { ...base, kind: 'group', code }
 }
 
 /**
