@@ -12,7 +12,9 @@ export default {
   raceName: "IRONMAN 70.3 New York",
   tag: 'IM703NewYork',
   location: "Jones Beach, NY",
-  ironman: { slug: 'im703-new-york', eventId: 'c7c8f92c-9cb1-4d76-9700-20c57ae28f17', half: true, places: ["new york", "jones beach"] },
+  ironman: { slug: 'im703-new-york', eventId: 'c7c8f92c-9cb1-4d76-9700-20c57ae28f17', half: true, places: ["new york", "jones beach"],
+    // The 2026 swim was shortened to 1.5 km for everyone: left for a person.
+    shortenedLegs: { 2026: ['swim'] } },
   eventTypes: ['IRONMAN 70.3'],
   defaultEventType: 'IRONMAN 70.3',
   distanceMiles: 70.3,

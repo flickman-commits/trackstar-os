@@ -116,6 +116,8 @@ import ironmanCaliforniaConfig from './configs/ironmanCalifornia.js'
 import ironman703WisconsinConfig from './configs/ironman703Wisconsin.js'
 import ironmanFloridaConfig from './configs/ironmanFlorida.js'
 import ironmanMarylandConfig from './configs/ironmanMaryland.js'
+import ironmanLakePlacidConfig from './configs/ironmanLakePlacid.js'
+import ironman703EaglemanConfig from './configs/ironman703Eagleman.js'
 import ironmanCanadaOttawaConfig from './configs/ironmanCanadaOttawa.js'
 import ironman703MallorcaConfig from './configs/ironman703Mallorca.js'
 import { normalizeRaceName } from './raceNameNormalization.js'
@@ -240,6 +242,8 @@ const ALL_CONFIGS = [
   ironman703WisconsinConfig,
   ironmanFloridaConfig,
   ironmanMarylandConfig,
+  ironmanLakePlacidConfig,
+  ironman703EaglemanConfig,
   ironmanCanadaOttawaConfig,
   ironman703MallorcaConfig,
 ]

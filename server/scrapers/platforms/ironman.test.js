@@ -24,6 +24,14 @@ test('legs: the format distance, unless that leg was cancelled or shortened', ()
   const shortSwim = { ...noSwim, wtc_swimtimeformatted: '0:28:26', wtc_swimdistancecompleted: 1.5 }
   assert.equal(legsOf(shortSwim, true).swimTime, '00:28:26')
   assert.equal(legsOf(shortSwim, true).swimDistance, null)
+  // The feed as it is now: no completed distances at all. A leg with a time gets
+  // the format's distance; a leg with no time stays blank.
+  const noDistances = { wtc_swimtimeformatted: '0:34:18', wtc_biketimeformatted: '2:25:04', wtc_runtimeformatted: '1:47:21' }
+  assert.deepEqual(legsOf(noDistances, true), { swimTime: '00:34:18', swimDistance: '1.2 mi', bikeTime: '02:25:04', bikeDistance: '56 mi', runTime: '01:47:21', runDistance: '13.1 mi' })
+  assert.deepEqual(legsOf({ ...noDistances, wtc_swimtimeformatted: null }, true).swimDistance, null)
+  // A leg the config records as shortened that year stays blank.
+  assert.equal(legsOf(noDistances, true, ['swim']).swimDistance, null)
+  assert.equal(legsOf(noDistances, true, ['swim']).bikeDistance, '56 mi')
 })
 
 test('race names: place plus 70.3 or not; never a guess', () => {
@@ -33,6 +41,10 @@ test('race names: place plus 70.3 or not; never a guess', () => {
   assert.equal(getCanonicalRaceName('Ironman Wisconsin'), 'IRONMAN Wisconsin')
   assert.equal(getCanonicalRaceName('Ironman 70.3 Wisconsin'), 'IRONMAN 70.3 Wisconsin')
   assert.equal(getCanonicalRaceName('Zafiro Ironman - Alcudia-Mallorca'), 'IRONMAN 70.3 Alcúdia-Mallorca')
+  assert.equal(getCanonicalRaceName('Lake Placid Ironman'), 'IRONMAN Lake Placid')
+  assert.equal(getCanonicalRaceName('Ironman 70.3 Eagleman'), 'IRONMAN 70.3 Eagleman')
+  // Eagleman and IRONMAN Maryland are both in Cambridge, MD: a full IRONMAN there is Maryland.
+  assert.equal(getCanonicalRaceName('Ironman Cambridge'), 'IRONMAN Maryland')
   // Only a 70.3 there: a name without 70.3 says a full IRONMAN, which does not exist.
   assert.equal(getCanonicalRaceName('Ironman Augusta'), null)
   // Not IRONMAN, and marathons in the same places, are untouched.

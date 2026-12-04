@@ -65,14 +65,22 @@ const miles = n => `${n} mi`
  * athlete's completed distance is more than 10% off it (a swim cancelled for
  * weather, a shortened bike); then it is null, and so is a missing time.
  */
-export function legsOf(row, half) {
+export function legsOf(row, half, shortened = []) {
   const std = IRONMAN_LEGS[half ? 'half' : 'full']
   const out = {}
   for (const [leg, timeKey, kmKey] of [['swim', 'wtc_swimtimeformatted', 'wtc_swimdistancecompleted'], ['bike', 'wtc_biketimeformatted', 'wtc_bikedistancecompleted'], ['run', 'wtc_runtimeformatted', 'wtc_rundistancecompleted']]) {
     const time = legTime(row[timeKey])
+    // Since late 2026 the results feed sends no wtc_*distancecompleted at all
+    // (every IRONMAN print came back with blank distances). With the field
+    // absent, a leg with a time gets the format's distance; a leg with no time
+    // (a cancelled swim) still stays blank. A shortened leg can no longer be
+    // spotted from the feed, so it prints the standard distance.
+    const reported = row[kmKey] != null && row[kmKey] !== ''
     const km = Number(row[kmKey])
     const done = Number.isFinite(km) && km > 0 ? km / KM_PER_MILE : null
-    const standard = done != null && Math.abs(done - std[leg]) / std[leg] <= 0.1
+    // shortened: legs the config records as cut short that year
+    // (ironman.shortenedLegs), the only way to know now that the feed is silent.
+    const standard = shortened.includes(leg) ? false : reported ? done != null && Math.abs(done - std[leg]) / std[leg] <= 0.1 : true
     out[`${leg}Time`] = time
     out[`${leg}Distance`] = time && standard ? miles(std[leg]) : null
   }
@@ -123,7 +131,7 @@ export class IronmanScraper extends BaseScraper {
   }
 
   candidate(row) {
-    return { name: row.name, bib: row.bib, time: finishTime(row.raw.wtc_finishtimeformatted), pace: null, eventType: this.eventLabel, resultsUrl: this.officialUrl(), legs: legsOf(row.raw, this.half) }
+    return { name: row.name, bib: row.bib, time: finishTime(row.raw.wtc_finishtimeformatted), pace: null, eventType: this.eventLabel, resultsUrl: this.officialUrl(), legs: legsOf(row.raw, this.half, this.config.ironman?.shortenedLegs?.[this.year] || []) }
   }
 
   async searchRunner(runnerName) {
@@ -165,7 +173,7 @@ export class IronmanScraper extends BaseScraper {
 
   buildResult(row) {
     const time = finishTime(row.raw.wtc_finishtimeformatted)
-    const legs = legsOf(row.raw, this.half)
+    const legs = legsOf(row.raw, this.half, this.config.ironman?.shortenedLegs?.[this.year] || [])
     console.log(`[${this.tag} ${this.year}] FOUND ${row.name} bib ${row.bib}: ${time} (swim ${legs.swimTime}, bike ${legs.bikeTime}, run ${legs.runTime})`)
     return {
       found: true,
