@@ -39,8 +39,8 @@ export const NO_PERSONALIZATION = 'No personalization'
 
 const ASK = '[what we need]'
 // Each chip writes the whole email for that one ask; picking another replaces it.
-type Pick = 'details' | 'noresults' | 'bib' | 'name' | 'time' | 'race' | 'mockup' | 'address' | 'photo' | 'hof'
-const ASKS: { id: Exclude<Pick, 'details' | 'noresults' | 'mockup' | 'address' | 'photo' | 'hof'>; label: string; text: string }[] = [
+type Pick = 'details' | 'noresults' | 'samename' | 'bib' | 'name' | 'time' | 'race' | 'mockup' | 'address' | 'photo' | 'hof'
+const ASKS: { id: Exclude<Pick, 'details' | 'noresults' | 'samename' | 'mockup' | 'address' | 'photo' | 'hof'>; label: string; text: string }[] = [
   { id: 'bib', label: 'Bib number', text: 'The bib number (it\'s on the race app or confirmation email)' },
   { id: 'name', label: 'Last name', text: 'The full name they registered under, exactly as it shows in the results' },
   { id: 'time', label: 'Finish time', text: 'The official finish time' },
@@ -119,6 +119,16 @@ We're working on ${forWhat}, and we weren't able to find the ${o.raceYear ? `${o
 
 **• The bib number**
 **• The time they finished in**
+
+We'll get it made as soon as we hear back.
+
+${bye}`
+  // More than one runner in the results has this name (Matt, 2026-12-04): say so, and ask only for the bib.
+  if (pick === 'samename') return `${hi}
+
+We're working on ${forWhat}, and there's more than one runner ${runner ? `named ${runner}` : 'with that name'} in the ${o.raceYear ? `${o.raceYear} ` : ''}results, so we want to be sure we print the right one. Could you reply with the runner's:
+
+**• The bib number**
 
 We'll get it made as soon as we hear back.
 
@@ -270,6 +280,8 @@ export default function EmailCustomerModal({ order, repName, onClose, preset }: 
                 title={`The order came with no personalization: ask for the runner, bib${order.raceYear ? '' : ', year'}${order.photoMissing ? ' and the photo they paid for' : ''} in one email`}>Missing details</button>
               <button onClick={() => choose('noresults')} className={modalChip(pick === 'noresults')}
                 title="We could not find their results online: ask for the bib number and finish time in one email (we work out the pace)">No results found</button>
+              <button onClick={() => choose('samename')} className={modalChip(pick === 'samename')}
+                title="More than one runner in the results has this name: explain, and ask for the bib number">Same name</button>
               {ASKS.map(a => (
                 <button key={a.id} onClick={() => choose(a.id)} className={modalChip(pick === a.id)}>{a.label}</button>
               ))}
@@ -282,7 +294,7 @@ export default function EmailCustomerModal({ order, repName, onClose, preset }: 
               <button onClick={() => choose('hof')} className={modalChip(pick === 'hof')}
                 title="They made the Trackstar Hall of Fame: a $50 gift card and a note from Matt">Hall of Fame</button>
             </div>
-            {['details' as Pick, 'noresults' as Pick, ...ASKS.map(a => a.id), 'mockup' as Pick, 'address' as Pick, 'photo' as Pick, 'hof' as Pick].some(id => isArmed(`replace:${id}`)) && <p className="mt-2 text-amber-700">Click it again to replace what you wrote with the template.</p>}
+            {['details' as Pick, 'noresults' as Pick, 'samename' as Pick, ...ASKS.map(a => a.id), 'mockup' as Pick, 'address' as Pick, 'photo' as Pick, 'hof' as Pick].some(id => isArmed(`replace:${id}`)) && <p className="mt-2 text-amber-700">Click it again to replace what you wrote with the template.</p>}
           </div>
           <input ref={fileInput} type="file" accept="image/png,image/jpeg,image/webp,application/pdf" className="hidden" onChange={e => attachOwn(e.target.files?.[0])} />
           {pick === 'hof' && (
