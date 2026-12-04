@@ -3214,7 +3214,7 @@ Thank you!`
                               className="text-body-sm font-medium text-off-black bg-white border border-border-gray rounded px-2 py-1 w-40 text-right focus:outline-none focus:ring-2 focus:ring-blue-500"
                             >
                               {!editValues.eventType && <option value="">Not set</option>}
-                              {[...new Set([editValues.eventType, 'Marathon', 'Half Marathon', '10K', '5K', '8K', '10 Miler'].filter(Boolean))].map(ev => <option key={ev} value={ev}>{ev}</option>)}
+                              {[...new Set([editValues.eventType, 'Marathon', 'Half Marathon', ...(selectedOrder.namedEvents || []), '10K', '5K', '8K', '10 Miler'].filter(Boolean))].map(ev => <option key={ev} value={ev}>{ev}</option>)}
                             </select>
                           </div>
                           )}

@@ -40,6 +40,8 @@ export interface Order {
   officialPace?: string
   // Triathlons: entered by hand, each leg's time and distance as it prints.
   isTriathlon?: boolean
+  // Event names with their own design for this race (Detroit's International / Motor City halves).
+  namedEvents?: string[]
   swimTime?: string | null
   swimDistance?: string | null
   /** A triathlon's two printed title lines, and whether a person set them. */
@@ -336,6 +338,7 @@ export function mapOrder(order: Record<string, unknown>): Order {
     officialTime: order.officialTime as string | undefined,
     officialPace: order.officialPace as string | undefined,
     isTriathlon: Boolean(order.isTriathlon),
+    namedEvents: Array.isArray(order.namedEvents) ? (order.namedEvents as string[]) : [],
     printTitle: (order.printTitle as [string, string] | null) ?? null, printTitleCustom: Boolean(order.printTitleCustom),
     swimTime: (order.swimTime as string | null) ?? null, swimDistance: (order.swimDistance as string | null) ?? null,
     bikeTime: (order.bikeTime as string | null) ?? null, bikeDistance: (order.bikeDistance as string | null) ?? null,

@@ -8,7 +8,7 @@ import { weatherWindowClosed } from '../../../server/domain/races/weatherWindow.
 import prisma from '../../_lib/prisma.js'
 import { setCors, requireAdmin } from '../../_lib/auth.js'
 import { withoutRawOrderData } from '../../_lib/money.js'
-import { getCanonicalRaceName } from '../../../server/scrapers/index.js'
+import { getCanonicalRaceName, namedEventsFor } from '../../../server/scrapers/index.js'
 import { setRaceDate, noteWeatherChange } from '../../../server/domain/races/verification.js'
 import { recordAudit } from '../../_lib/users.js'
 import { resultsLinkForBib } from '../../../server/domain/research/resultsLink.js'
@@ -281,7 +281,8 @@ export default async function handler(req, res) {
     // source as manual_entry so the provenance stays honest.
     const legs = { swimTime, swimDistance, bikeTime, bikeDistance, runTime, runDistance }
     const legEdited = Object.values(legs).some(v => v !== undefined)
-    const EVENTS = ['Marathon', 'Half Marathon', '10K', '5K', '8K', '10 Miler']
+    // Plus the race's own named events (Detroit's International / Motor City halves), each its own design.
+    const EVENTS = ['Marathon', 'Half Marathon', '10K', '5K', '8K', '10 Miler', ...namedEventsFor(existingOrder.raceNameOverride ?? existingOrder.raceName).map(e => e.label)]
     if (eventType !== undefined && eventType !== null && !EVENTS.includes(eventType)) return res.status(400).json({ error: 'Unknown event' })
     if (bibNumber !== undefined || officialTime !== undefined || officialPace !== undefined || legEdited || eventType) {
       const researchData = {}

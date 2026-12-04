@@ -1,6 +1,6 @@
 import { isTriathlon } from '../../../server/domain/orders/triathlon.js'
 import { printTitleOf } from '../../../server/domain/render/spec.js'
-import { triathlonTitleFor } from '../../../server/scrapers/index.js'
+import { triathlonTitleFor, namedEventsFor } from '../../../server/scrapers/index.js'
 import prisma from '../../_lib/prisma.js'
 import { seesMoney } from '../../_lib/money.js'
 import { setCors, requireAdmin } from '../../_lib/auth.js'
@@ -325,6 +325,9 @@ export default async function handler(req, res) {
         bibNumber: research?.bibNumber || null,
         officialTime: formatTime(research?.officialTime),
         officialPace: formatPace(research?.officialPace),
+        // A race whose same-distance events have their own designs (Detroit's
+        // International and Motor City halves): the names a person can pick as the event.
+        namedEvents: namedEventsFor(order.raceNameOverride ?? order.raceName).map(e => e.label),
         // Triathlons: each leg as it prints, and whether this order is one.
         isTriathlon: isTriathlon(order),
         // The two title lines a triathlon prints, set by hand or from the IRONMAN config; printTitleCustom when by hand.
