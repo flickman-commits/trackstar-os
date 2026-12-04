@@ -1509,6 +1509,24 @@ model SupportRead {
   @@index([userId])
 }
 
+// Kind words from customers, marked by the team from a conversation and
+// scrolled across the top of Support so we remember people like the work
+// (Matt, 2026-12-04). The quote is the part worth keeping, trimmed by
+// whoever marked it; name and saidAt are copied from the message.
+model SupportKindWord {
+  id           String   @id @default(cuid())
+  messageId    String   @unique
+  threadId     String
+  quote        String
+  customerName String   @default("")
+  saidAt       DateTime
+  markedById   String?
+  markedByName String   @default("")
+  createdAt    DateTime @default(now())
+
+  @@index([saidAt])
+}
+
 // Saved replies, Intercom's "macros". The playbook's templates are seeded in
 // once; after that the team edits them here. {{first_name}} and {{rep}} are
 // filled when one is inserted; anything in [brackets] is left for the rep.

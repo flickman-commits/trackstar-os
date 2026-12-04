@@ -228,3 +228,13 @@ select[multiple]:not(.appearance-none) {
 @media (prefers-reduced-motion: reduce) {
   .online-glow { animation: none; box-shadow: 0 0 0 2px rgba(46, 125, 91, 0.5), 0 0 10px 3px rgba(46, 125, 91, 0.35); }
 }
+
+/* Kind words strip across the top of Support (src/components/support/KindWords.tsx): the list runs twice, so -50% is one full loop. */
+@keyframes kind-scroll {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .kind-strip-track { animation: none !important; }
+  .kind-strip { overflow-x: auto; }
+}

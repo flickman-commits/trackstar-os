@@ -3,7 +3,9 @@ import { AlertTriangle, Archive, Bold, ChevronDown, Clock, Copy, Italic, Link as
 import { toast } from 'sonner'
 import { markupToPlain } from '@/lib/replyMarkup'
 import { btnGhost, btnPrimary, btnSecondary } from '@/lib/ui'
-import { supportApi } from '@/lib/supportApi'
+import { supportApi, type KindWord } from '@/lib/supportApi'
+import { useThreadKind } from '@/lib/kindWords'
+import { KindHeart } from './KindWords'
 import { useArmed } from '@/lib/useArmed'
 import { when } from '@/lib/supportDates'
 import { fillMacro, tagStoreLinks } from '@/lib/supportStatus'
@@ -72,7 +74,7 @@ function AutoReplyLine({ m }: { m: Message }) {
   )
 }
 
-function Bubble({ m }: { m: Message }) {
+function Bubble({ m, kind, canRemoveKind, onKind }: { m: Message; kind?: KindWord | null; canRemoveKind?: boolean; onKind?: (k: KindWord | null) => void }) {
   const [showQuoted, setShowQuoted] = useState(false)
   const out = m.direction === 'out'
   if (out && m.auto) return <AutoReplyLine m={m} />
@@ -81,9 +83,10 @@ function Bubble({ m }: { m: Message }) {
     <div className={`flex items-end gap-2 ${out ? 'justify-end' : 'justify-start'}`}>
       {!out && <CustomerAvatar name={m.fromName} email={m.fromEmail || m.fromName} size={26} />}
       <div className={`max-w-[88%] md:max-w-[72%] rounded-2xl px-4 py-3 ${out ? 'bg-dark-fill text-white rounded-br-md' : 'bg-subtle-gray border border-border-gray text-off-black rounded-bl-md'}`}>
-        <div className={`flex items-baseline justify-between gap-4 mb-1 text-[11px] ${out ? 'text-white/55' : 'text-off-black/50'}`}>
+        <div className={`flex flex-wrap items-baseline justify-between gap-x-4 mb-1 text-[11px] ${out ? 'text-white/55' : 'text-off-black/50'}`}>
           <span className="font-medium truncate">{who}</span>
-          <span className="shrink-0 tabular-nums">{when(m.sentAt)}</span>
+          <span className="shrink-0 flex items-baseline gap-1.5"><span className="tabular-nums">{when(m.sentAt)}</span>
+            {!out && onKind && <KindHeart messageId={m.id} text={m.text} kind={kind || null} canRemove={Boolean(canRemoveKind)} onChange={onKind} />}</span>
         </div>
         {(m.text || m.attachments.length === 0) && <div className="text-sm whitespace-pre-wrap break-words leading-relaxed">{m.text || <span className={out ? 'text-white/50' : 'text-off-black/40'}>(no text)</span>}</div>}
         {m.attachments.length > 0 && <Attachments messageId={m.id} attachments={m.attachments} out={out} />}
@@ -258,6 +261,7 @@ export default function Conversation({ thread, team, me, isAdmin, busy, macros, 
   attachRef: React.MutableRefObject<((m: Mockup) => void) | null>
 }) {
   const [mode, setMode] = useState<'reply' | 'note'>('reply')
+  const kindWords = useThreadKind(thread.id)
   // Merging the customer's other conversations takes a second click, in the page (Arc blocks window.confirm).
   const { arm: armMerge, isArmed: mergeArmed } = useArmed()
   const [text, setText] = useState(() => unsent.get(thread.id) ?? starter(thread, me))
@@ -565,7 +569,7 @@ export default function Conversation({ thread, team, me, isAdmin, busy, macros, 
               verifiedNumbers={verifiedNumbers} onApprove={(p, key) => approveProposal(it.n, p, key)} onDismiss={p => dismissProposal(it.n, p)}
               onUse={body => { setMode('reply'); setText(tagStoreLinks(body.replace(/\{\{rep\}\}/g, me.firstName).replace(/\[CODE\]/g, c => madeCode || c), thread.channel)); requestAnimationFrame(() => replyRef.current?.focusLine(0, 'start')) }} />
           : it.kind === 'message'
-          ? <Bubble key={it.m.id} m={it.m} />
+          ? <Bubble key={it.m.id} m={it.m} kind={kindWords.byMessage[it.m.id]} canRemoveKind={isAdmin || !kindWords.byMessage[it.m.id]?.markedById || kindWords.byMessage[it.m.id]?.markedById === me.id} onKind={k => kindWords.set(it.m.id, k)} />
           : <NoteCard key={it.n.id} n={it.n} team={team} meId={me.id} isAdmin={isAdmin} onDelete={() => onDeleteNote(it.n.id)} />)}
         <div ref={bottom} />
       </div>

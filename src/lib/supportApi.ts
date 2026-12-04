@@ -47,6 +47,8 @@ type PlaybookSaved = { playbook: { text: string; edited: boolean }; playbookVers
 
 /** The automatic "we got your message" to new email conversations (autoReply.js). */
 export type AutoReply = { enabled: boolean; text: string }
+/** A customer's kind words, for the strip across the top of Support (server/domain/support/kindWords.js). */
+export type KindWord = { id: string; messageId: string; threadId: string; quote: string; name: string; saidAt: string; markedById: string | null; markedByName: string }
 
 export type TeachRule = { line: string; text: string; author: string | null; date: string | null }
 
@@ -58,6 +60,9 @@ export const supportApi = {
   // The newest mockups for these order rows (after a re-render): api/_routes/support/thread.js, action mockups.
   mockups: (threadId: string, orderIds: string[]) => post<{ mockups: Mockup[] }>('/api/support/thread', { id: threadId, action: 'mockups', orderIds }),
   uploadSlot: (filename: string, contentType: string, size: number) => post<{ ref: string; uploadUrl: string; filename: string }>('/api/support/upload', { filename, contentType, size }),
+  kindWords: (threadId?: string) => request<{ kind: KindWord[] }>(`/api/support/kind${threadId ? `?threadId=${encodeURIComponent(threadId)}` : ''}`),
+  markKind: (messageId: string, quote: string) => post<{ kind: KindWord }>('/api/support/kind', { messageId, quote }),
+  unmarkKind: (messageId: string) => post<{ removed: boolean }>('/api/support/kind', { messageId, remove: true }),
   hallOfFameCard: (orderId: string) => post<{ card: { code: string; last4: string; customerAssigned: boolean; already: boolean } }>('/api/support/hall-of-fame', { orderId }),
   emailCustomer: (orderId: string, subject: string, text: string, mockupRef?: string | null, waiting = true) => post<{ threadId: string; to: string; subject: string; held?: boolean }>('/api/support/compose', { orderId, subject, text, mockupRef: mockupRef || undefined, waiting }),
   connectUrl: `${API_BASE}/api/support/gmail?action=connect`,

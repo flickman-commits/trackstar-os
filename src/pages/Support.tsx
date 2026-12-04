@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
-import { ChevronLeft, Inbox, Keyboard, Loader2, Mail, PanelRight, RefreshCw, Search, X } from 'lucide-react'
+import { ChevronLeft, Heart, Inbox, Keyboard, Loader2, Mail, PanelRight, RefreshCw, Search, X } from 'lucide-react'
 import PageHeader from '@/components/PageHeader'
 import { btnGhost, btnSecondary, pageShell } from '@/lib/ui'
 import { supportApi } from '@/lib/supportApi'
@@ -18,6 +18,8 @@ import SettingsModal from '@/components/support/SettingsModal'
 import ResizeHandle from '@/components/support/ResizeHandle'
 import HoursModal from '@/components/hours/HoursModal'
 import HelpCenter from '@/components/support/HelpCenter'
+import { KindStrip } from '@/components/support/KindWords'
+import { readKindHidden, writeKindHidden } from '@/lib/kindWords'
 import type { RichReplyHandle } from '@/components/support/RichReply'
 import { useColumnWidth, useWide } from '@/lib/useColumnWidth'
 import { useConfirm } from '@/components/useConfirm'
@@ -99,6 +101,9 @@ export default function Support({ active = true }: { active?: boolean } = {}) {
   const [status, setStatus] = useState<MailboxStatus | null>(null)
   const [instagram, setInstagram] = useState<InstagramStatus | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  // The kind words strip across the top; each person can hide it on their browser (Matt, 2026-12-04).
+  const [kindHidden, setKindHidden] = useState(readKindHidden)
+  const hideKind = (v: boolean) => { writeKindHidden(v); setKindHidden(v) }
   const [thread, setThread] = useState<ThreadDetail | null>(null)
   const [threadLoading, setThreadLoading] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -489,11 +494,14 @@ export default function Support({ active = true }: { active?: boolean } = {}) {
               {Object.entries(VIEW_TITLE).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
               {inbox?.team.map(u => <option key={u.id} value={`teammate:${u.id}`}>{u.firstName}</option>)}
             </select>}
+            <button onClick={() => hideKind(!kindHidden)} className={`${btnGhost} hidden md:inline-flex`} title={kindHidden ? 'Show the kind words from customers' : 'Hide the kind words from customers'} aria-pressed={!kindHidden}><Heart className={`w-4 h-4 ${kindHidden ? '' : 'text-pink-500'}`} fill={kindHidden ? 'none' : 'currentColor'} /></button>
             <button onClick={() => setKeysOpen(v => !v)} className={`${btnGhost} hidden md:inline-flex`} title="Keyboard shortcuts (?)"><Keyboard className="w-4 h-4" /></button>
             <button onClick={refresh} disabled={syncing} className={btnSecondary} title={ownOnly ? 'Check for new replies' : 'Check the mailbox now'}><RefreshCw className={`w-4 h-4 ${syncing ? 'animate-spin' : ''}`} /><span className="hidden md:inline">Refresh</span></button>
             {status?.connected && <span className="hidden xl:inline-flex items-center gap-1.5 text-xs text-off-black/50"><Mail className="w-3.5 h-3.5" />{status.email}</span>}
           </div>
         </div>
+
+        <div className="hidden md:block flex-shrink-0"><KindStrip hidden={kindHidden} onHide={() => hideKind(true)} onOpen={openThread} /></div>
 
         {status && !status.connected && (
           <div className="flex items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 px-4 py-2.5 mb-3 text-sm text-amber-800 flex-shrink-0">

@@ -14,6 +14,7 @@ export default {
   'support/instagram-callback': () => import('../../_routes/support/instagram-callback.js'),
   'support/instagram-webhook': () => import('../../_routes/support/instagram-webhook.js'),
   'support/instagram': () => import('../../_routes/support/instagram.js'),
+  'support/kind': () => import('../../_routes/support/kind.js'),
   'support/macros': () => import('../../_routes/support/macros.js'),
   'support/playbook-review': () => import('../../_routes/support/playbook-review.js'),
   'support/reply': () => import('../../_routes/support/reply.js'),
