@@ -795,6 +795,17 @@ export const CHIP_TIME_FIXTURES = [
     notes: 'MCM 2019 on Athlinks (race 668089, master 3281) via yearOverrides; RTRT has no MCM-2019. Single chip-ranked time 6:34:33 (bracketRankType CHIP); Athlinks prints no gun time and no splits, so no uneven-splits check is possible for this year. Page paceString 15:03 is truncated; 6:34:33/26.2 = 15:03.6 -> 15:04 computed. https://www.athlinks.com/event/3281/results/Event/668089',
   },
   {
+    platform: 'xacte',
+    race: 'Marine Corps Marathon',
+    year: 2022,
+    runner: 'Aaron Escajeda',
+    expectedChipTime: '5:09:17',
+    expectedChipPace: '11:48',
+    expectedBib: '2360',
+    officialPage: { url: 'https://results2.xacte.com/#/e/2528/searchable', shows: '5:09:17', readOn: '2026-12-04' },
+    notes: 'MCM 2022 on Xacte (event 2528, sub-event 6297) via yearOverrides; RTRT now answers "Invalid Event Name:MCM-2022". marinemarathon.com/results links Xacte as the historical data. Page: FINISH Net 5:09:17, Clock 5:21:59 (gun, 12:42 later), Pace 11:48 /mi. Uneven: 40K at 2:59:51 then 2:09:26 for the last 2.2 km on the page. Chip 18557000 ms over 42195 m = 707.8 s/mi, shown 11:48, so pace rounds to nearest.',
+  },
+  {
     platform: 'rtrt',
     race: 'Illinois Marathon',
     year: 2025,
