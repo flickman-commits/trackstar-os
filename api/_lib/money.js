@@ -18,8 +18,11 @@ export function withoutRawOrderData(order) {
   return rest
 }
 
-/** A bulk order's discount and invoice: admins only, like every price. */
-const BULK_MONEY = ['discountKind', 'discountPercent', 'discountCents', 'discountDollars', 'discountNote', 'currency', 'invoiceUrl', 'stripeInvoiceUrl', 'shopifyDraftId', 'shopifyDraftName', 'adminUrl']
+/**
+ * A bulk order's discount and invoice: admins, and whoever invoices bulk
+ * orders (the bulk.invoice capability, api/_lib/users.js seesBulkMoney).
+ */
+const BULK_MONEY = ['unitPriceCents', 'unitPriceDollars', 'discountKind', 'discountPercent', 'discountCents', 'discountDollars', 'discountNote', 'currency', 'invoiceUrl', 'stripeInvoiceUrl', 'shopifyDraftId', 'shopifyDraftName', 'adminUrl']
 export function withoutBulkMoney(order) {
   if (!order) return order
   const out = { ...order }

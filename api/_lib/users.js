@@ -141,6 +141,16 @@ export async function requireAdminRole(req, res, actor) {
  * once rather than at the next sign-in. Responds 401/403 and returns null on
  * failure; returns the user otherwise.
  */
+/**
+ * Whether this person sees and sets a bulk order's money (discount, prices,
+ * invoice): an admin, a system caller, or anyone given "Invoice bulk orders".
+ */
+export async function seesBulkMoney(actor) {
+  if (actor?.role === 'admin' || actor?.isSystem === true) return true
+  const user = await loadActiveUser(actor)
+  return Boolean(user && (user.isSystem || await can(user, 'bulk.invoice')))
+}
+
 export async function requireCapability(req, res, capability) {
   const actor = (await requireAdmin(req, res))
   if (!actor) return null

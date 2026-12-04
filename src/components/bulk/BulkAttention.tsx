@@ -33,7 +33,7 @@ export default function BulkAttentionRows({ onOpen }: { onOpen: (number: string)
         const pct = total ? Math.min(100, Math.round((r.sent / total) * 100)) : 0
         const due = r.raced ? (r.dueDate ? `Due ${day(r.dueDate)}` : 'No due date') : `Race ${day(r.raceDate)}`
         return (
-          <tr key={r.id} onClick={() => onOpen(r.number)} title={r.blockers.length ? `In the way: ${r.blockers.join(', ')}` : 'Ready to send to Artelo'}
+          <tr key={`${r.id} ${r.race}`} onClick={() => onOpen(r.number)} title={r.blockers.length ? `In the way: ${r.blockers.join(', ')}` : 'Ready to send to Artelo'}
             className="bg-[#F6F5F2] hover:bg-[#EFEDE8] cursor-pointer transition-colors">
             <td className="pl-6 pr-2 py-4 text-center">
               <span className="inline-flex items-center justify-center w-7 h-7 rounded-md bg-white border border-border-gray" aria-label="Bulk order">

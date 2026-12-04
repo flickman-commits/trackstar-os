@@ -18,7 +18,9 @@ const inputStyle = { border: `1px solid ${T.line}`, backgroundColor: '#FFFFFF' }
 
 export default function RunnerClaim() {
   const { token } = useParams<{ token: string }>()
-  const [info, setInfo] = useState<{ partnerName: string; raceName: string; raceYear: number; note: string | null; product: string } | null>(null)
+  const [info, setInfo] = useState<{ partnerName: string; raceName: string; raceYear: number; note: string | null; product: string; waitingOnPayment?: boolean; races?: { raceName: string; raceYear: number }[] } | null>(null)
+  // An order spread over several races: the runner says which one they ran.
+  const [race, setRace] = useState('')
   const [state, setState] = useState<'loading' | 'ready' | 'gone' | 'sent' | 'duplicate' | 'unavailable'>('loading')
   const [f, setF] = useState({ firstName: '', lastName: '', line1: '', line2: '', city: '', state: '', zip: '', country: 'United States' })
   const [busy, setBusy] = useState(false)
@@ -31,7 +33,10 @@ export default function RunnerClaim() {
   }, [token])
 
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF(v => ({ ...v, [k]: e.target.value }))
-  const complete = f.firstName.trim() && f.lastName.trim() && f.line1.trim() && f.city.trim() && f.zip.trim()
+  const races = info?.races || []
+  const several = races.length > 1
+  const picked = several ? races.find(r => `${r.raceName} ${r.raceYear}` === race) || null : null
+  const complete = (!several || picked) && f.firstName.trim() && f.lastName.trim() && f.line1.trim() && f.city.trim() && f.zip.trim()
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -39,10 +44,11 @@ export default function RunnerClaim() {
     try {
       const res = await fetch(`${API_BASE}/api/public/bulk-intake`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token, kind: 'runner', runners: [{ firstName: f.firstName, lastName: f.lastName, address: { line1: f.line1, line2: f.line2, city: f.city, state: f.state, zip: f.zip, country: f.country } }] }),
+        body: JSON.stringify({ token, kind: 'runner', ...(picked ? { race: { raceName: picked.raceName, raceYear: picked.raceYear } } : {}), runners: [{ firstName: f.firstName, lastName: f.lastName, address: { line1: f.line1, line2: f.line2, city: f.city, state: f.state, zip: f.zip, country: f.country } }] }),
       })
       const data = await res.json()
       if (res.status === 409 && data.error === 'full') { setErr('This order already has every runner it was placed for. Ask your organizer to add you.'); return }
+      if (res.status === 409 && data.error === 'race_full') { setErr(`Every print set aside for ${picked?.raceName} already has a runner. Ask your organizer to add you.`); return }
       if (!res.ok) throw new Error()
       if (data.rejected?.length) { setErr('Please check the address. Street, city and zip are required.'); return }
       setState(data.added === 0 ? 'duplicate' : 'sent')
@@ -70,6 +76,8 @@ export default function RunnerClaim() {
   if (state === 'unavailable') return shell(<div className="rounded-2xl p-8 text-center" style={{ backgroundColor: T.card, border: `1px solid ${T.line}` }}><h1 className="text-lg font-bold mb-2">We couldn't load this just now</h1><p className="text-sm" style={{ color: '#666' }}>Check your connection and try again. Your link is fine.</p><button onClick={() => window.location.reload()} className="mt-4 inline-flex items-center justify-center px-5 py-2.5 rounded-md text-sm font-semibold" style={{ backgroundColor: '#1A1A1A', color: '#fff' }}>Try again</button></div>)
   if (state === 'gone' || !info) return shell(<div className="rounded-2xl p-8 text-center" style={{ backgroundColor: T.card, border: `1px solid ${T.line}` }}><h1 className="text-lg font-bold mb-2">This link is no longer active</h1><p className="text-sm" style={{ color: '#666' }}>Check with your team for a fresh one.</p></div>)
 
+  if (info.waitingOnPayment) return shell(<div className="rounded-2xl p-8 text-center" style={{ backgroundColor: T.card, border: `1px solid ${T.line}` }}><h1 className="text-lg font-bold mb-2">Not open just yet</h1><p className="text-sm" style={{ color: '#666' }}>{info.partnerName} is still getting this set up. Try this link again in a few days.</p></div>)
+
   if (state === 'sent' || state === 'duplicate') return shell(
     <div className="rounded-2xl p-8 text-center" style={{ backgroundColor: T.card, border: `1px solid ${T.line}` }}>
       <CheckCircle2 className="w-8 h-8 mx-auto mb-3" style={{ color: T.accent }} />
@@ -84,14 +92,20 @@ export default function RunnerClaim() {
     <>
       <div className="rounded-2xl p-6 mb-4" style={{ backgroundColor: T.card, border: `1px solid ${T.line}` }}>
         <span className="inline-flex items-center px-2.5 py-1 rounded-md mb-3" style={{ backgroundColor: T.accent, color: '#fff', fontSize: '11px', fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase' }}>A gift for you</span>
-        <h1 className="text-xl font-bold" style={{ color: '#1A1A1A' }}>{info.raceName} {info.raceYear}</h1>
+        <h1 className="text-xl font-bold" style={{ color: '#1A1A1A' }}>{several ? 'Your race print' : `${info.raceName} ${info.raceYear}`}</h1>
         <p className="text-sm mt-1" style={{ color: '#666' }}>
-          {info.partnerName} is sending you a personalized gift after your marathon and needs your address. Please enter it below.
+          {info.partnerName} is sending you a personalized gift after your race and needs your address. {several ? 'Choose your race and enter it below.' : 'Please enter it below.'}
         </p>
         {info.note && <p className="text-sm mt-3 rounded-xl p-3" style={{ backgroundColor: 'rgba(70,0,214,0.05)', border: '1px solid rgba(70,0,214,0.15)', color: '#1A1A1A' }}>{info.note}</p>}
       </div>
 
       <form onSubmit={submit} className="rounded-2xl p-4 space-y-2" style={{ backgroundColor: T.card, border: `1px solid ${T.line}` }}>
+        {several && (
+          <select value={race} onChange={e => setRace(e.target.value)} className={input} style={{ ...inputStyle, fontSize: 16 }} aria-label="Which race are you running?">
+            <option value="">Which race are you running?</option>
+            {races.map(r => <option key={`${r.raceName} ${r.raceYear}`} value={`${r.raceName} ${r.raceYear}`}>{r.raceName} {r.raceYear}</option>)}
+          </select>
+        )}
         <div className="grid grid-cols-2 gap-2">
           <input value={f.firstName} onChange={set('firstName')} placeholder="First name" className={input} style={inputStyle} autoComplete="given-name" />
           <input value={f.lastName} onChange={set('lastName')} placeholder="Last name" className={input} style={inputStyle} autoComplete="family-name" />

@@ -1,8 +1,8 @@
 /**
  * Bulk partner orders.
  *
- * A partner prepays for a run of co-branded prints for one race. The invoice
- * is Stripe, the runner list comes from the partner (names and addresses
+ * A partner prepays for a run of prints, for one race or spread across
+ * several (racesOf). The invoice is Shopify's (billing.js), the runner list comes from the partner (names and addresses
  * only; bibs and times are ours to find), each runner's print is rendered or
  * uploaded, and each goes to Artelo as its own order through the tool
  * (send.js), the way every other order does.
@@ -14,6 +14,7 @@
 import { fetchWithTimeout } from '../../lib/fetchWithTimeout.js'
 import prisma from '../../../api/_lib/prisma.js'
 import { getCanonicalRaceName, hasScraperForRace, getCoveredYears, getVerifiedRaceDates } from '../../scrapers/index.js'
+import { Prisma } from '@prisma/client'
 import { parseCsv } from '../../lib/csv.js'
 import { ResearchService } from '../../services/ResearchService.js'
 
@@ -22,6 +23,40 @@ export const TURNAROUND_DAYS = 3
 /** The Artelo catalog values we ship. Everything else on the sheet is fixed. */
 export const FRAME_OPTIONS = ['Unframed', 'Natural Premium Oak', 'Black Premium Oak']
 export const SIZE_OPTIONS = ['8x10', '12x18', '16x24']
+
+/**
+ * The races an order's prints are spread across, each with its year, print
+ * count and events note. A charity buys a number of prints and spends them
+ * over its races through the year; a line with no raceName is prints not
+ * given to a race yet. An order from before `races` existed is its one race.
+ */
+export function racesOf(order) {
+  if (Array.isArray(order?.races) && order.races.length) {
+    return order.races.map(r => ({ raceName: r.raceName || null, raceYear: r.raceName ? Number(r.raceYear) : null, quantity: Number(r.quantity) || 0, events: r.events || null }))
+  }
+  return [{ raceName: order.raceName, raceYear: order.raceYear, quantity: order.quantity || 0, events: order.events || null }]
+}
+export const isMultiRace = order => Array.isArray(order?.races) && order.races.length > 1
+/** A runner belongs to this line. */
+export const onLine = (line, runner) => Boolean(line.raceName) && runner.raceName === line.raceName && Number(runner.raceYear) === Number(line.raceYear)
+export const lineLabel = l => (l.raceName ? `${l.raceName} ${l.raceYear}` : 'Race to be decided')
+
+/**
+ * Each line's race date: the pinned, verified one, else the date on the race
+ * row (Settings > Race Data). Null when nobody has one yet, which for a race
+ * months out is usual.
+ */
+export async function withRaceDates(lines) {
+  const named = lines.filter(l => l.raceName)
+  const rows = named.length
+    ? await prisma.race.findMany({ where: { OR: named.map(l => ({ raceName: getCanonicalRaceName(l.raceName) || l.raceName, year: l.raceYear })), raceDate: { not: null } }, select: { raceName: true, year: true, raceDate: true } })
+    : []
+  return lines.map(l => {
+    if (!l.raceName) return { ...l, raceDate: null }
+    const canonical = getCanonicalRaceName(l.raceName) || l.raceName
+    return { ...l, raceDate: verifiedRaceDate(l.raceName, l.raceYear) || rows.find(r => r.raceName === canonical && r.year === l.raceYear)?.raceDate || null }
+  })
+}
 
 export function nextNumber(last) {
   const n = last ? parseInt(String(last).replace(/\D/g, ''), 10) || 0 : 0
@@ -151,15 +186,23 @@ export function inProduction(o) {
 }
 
 /**
- * Create runner rows under a bulk order. Skips exact duplicate names already
+ * Create runner rows under a bulk order, for one of its races (`race`; left
+ * out when the order has only one). Skips exact duplicate names already
  * present. Each runner carries the run's event, so research searches that
  * event; when the order ships to the organization, that is every runner's
  * address and the list needs names only.
  */
-export async function addRunners(bulk, rows) {
+export async function addRunners(bulk, rows, race = null) {
   const shipTo = await orgShipTo(bulk)
-  const existing = await prisma.order.findMany({ where: { bulkOrderId: bulk.id }, select: { runnerName: true, lineItemIndex: true } })
-  const seen = new Set(existing.map(e => e.runnerName.trim().toLowerCase()))
+  // Which race these runners ran: the one given, or the order's only race.
+  const lines = racesOf(bulk).filter(l => l.raceName)
+  const line = race ? lines.find(l => l.raceName === (getCanonicalRaceName(race.raceName) || race.raceName) && l.raceYear === Number(race.raceYear)) : lines.length === 1 ? lines[0] : null
+  if (!line) throw Object.assign(new Error(race ? 'That race is not on this order' : 'Choose which race these runners ran'), { status: 400, expose: true })
+  const [dated] = await withRaceDates([line])
+  const dueDate = isMultiRace(bulk) ? dueDateFor(dated.raceDate) : bulk.dueDate
+  const existing = await prisma.order.findMany({ where: { bulkOrderId: bulk.id }, select: { runnerName: true, lineItemIndex: true, raceName: true, raceYear: true } })
+  // The same name twice is a duplicate, within a race: someone can run Tokyo and London for the same charity.
+  const seen = new Set(existing.filter(e => onLine(line, e) || !isMultiRace(bulk)).map(e => e.runnerName.trim().toLowerCase()))
   let idx = existing.reduce((m, e) => Math.max(m, e.lineItemIndex), 0)
   const created = []
   for (const row of rows) {
@@ -174,8 +217,8 @@ export async function addRunners(bulk, rows) {
         lineItemIndex: idx,
         source: 'bulk',
         arteloOrderData: {},
-        raceName: bulk.raceName,
-        raceYear: bulk.raceYear,
+        raceName: line.raceName,
+        raceYear: line.raceYear,
         runnerName: row.runnerName.trim(),
         productSize: bulk.productSize,
         frameType: bulk.frameType,
@@ -185,7 +228,7 @@ export async function addRunners(bulk, rows) {
         customerEventType: bulk.eventType || null,
         customerEmail: row.email,
         customerName: row.runnerName.trim().split(/\s+/)[0],
-        dueDate: bulk.dueDate,
+        dueDate,
       },
     })
     created.push(order)
@@ -236,6 +279,13 @@ const RETRY_AFTER_MS = 6 * 3600e3
 
 export async function researchPending(bulk, { limit = 10, now = new Date() } = {}) {
   const due = { bulkOrderId: bulk.id, bulkDnfAt: null, researchedAt: null, OR: [{ researchAttemptedAt: null }, { researchAttemptedAt: { lt: new Date(now.getTime() - RETRY_AFTER_MS) } }] }
+  // Spread over several races: only the runners whose race has been run
+  // (half a day ago, so the timer has posted results).
+  if (isMultiRace(bulk)) {
+    const raced = (await withRaceDates(racesOf(bulk))).filter(l => l.raceDate && new Date(l.raceDate).getTime() <= now.getTime() - 12 * 3600e3)
+    if (!raced.length) return { done: [], remaining: 0 }
+    due.AND = [{ OR: raced.map(l => ({ raceName: l.raceName, raceYear: l.raceYear })) }]
+  }
   const runners = await prisma.order.findMany({
     where: due,
     orderBy: { lineItemIndex: 'asc' },
@@ -319,11 +369,14 @@ export async function checkUrl(url) {
  */
 export async function researchRacedRunners({ limit = 10, now = new Date() } = {}) {
   const runs = await prisma.bulkOrder.findMany({
-    where: { status: { not: 'submitted' }, paidAt: { not: null }, raceDate: { not: null, lte: new Date(now.getTime() - 12 * 3600e3) }, runners: { some: { bulkDnfAt: null, researchedAt: null, OR: [{ researchAttemptedAt: null }, { researchAttemptedAt: { lt: new Date(now.getTime() - RETRY_AFTER_MS) } }] } } },
+    where: { status: { not: 'submitted' }, paidAt: { not: null }, OR: [{ raceDate: { not: null, lte: new Date(now.getTime() - 12 * 3600e3) } }, { races: { not: Prisma.AnyNull } }], runners: { some: { bulkDnfAt: null, researchedAt: null, OR: [{ researchAttemptedAt: null }, { researchAttemptedAt: { lt: new Date(now.getTime() - RETRY_AFTER_MS) } }] } } },
     orderBy: { dueDate: 'asc' },
   })
   const out = { researched: 0, runs: [] }
+  const cutoff = now.getTime() - 12 * 3600e3
   for (const run of runs) {
+    // One race: only once it has been run. Several: researchPending takes the runners of the races that have.
+    if (!isMultiRace(run) && !(run.raceDate && run.raceDate.getTime() <= cutoff)) continue
     if (out.researched >= limit) break
     const r = await researchPending(run, { limit: limit - out.researched })
     out.researched += r.done.length

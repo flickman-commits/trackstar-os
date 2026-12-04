@@ -9,7 +9,7 @@ export type Role = 'admin' | 'sales' | 'fulfillment' | 'support' | 'creators' | 
 
 export type Capability =
   | 'sales' | 'support' | 'support.own' | 'creators' | 'hours' | 'orders.assign_custom' | 'orders.render' | 'orders.add_photo' | 'orders.message_customer'
-  | 'tools.discounts' | 'tools.pace' | 'tools.weather' | 'tools.surveys' | 'tools.samples'
+  | 'bulk.invoice' | 'tools.discounts' | 'tools.pace' | 'tools.weather' | 'tools.surveys' | 'tools.samples'
   | 'settings.pricing' | 'settings.reviews' | 'settings.stats' | 'settings.design_needs' | 'settings.data' | 'settings.admin'
 
 export type Caps = '*' | Capability[]
@@ -40,6 +40,7 @@ export const CAPABILITY_LABEL: Partial<Record<Capability, string>> = {
   'tools.pace': 'Pace',
   'tools.weather': 'Weather',
   'tools.surveys': 'Design Survey',
+  'bulk.invoice': 'Bulk invoices',
   'tools.samples': 'Samples',
   'settings.pricing': 'Pricing',
   'settings.reviews': 'Reviews',
@@ -49,7 +50,7 @@ export const CAPABILITY_LABEL: Partial<Record<Capability, string>> = {
 
 const DEFAULT_CAPS: Record<Role, Caps> = {
   admin: '*',
-  sales: ['sales', 'creators', 'tools.discounts', 'tools.pace', 'tools.weather', 'tools.surveys', 'settings.pricing', 'settings.reviews', 'settings.stats'],
+  sales: ['sales', 'bulk.invoice', 'creators', 'tools.discounts', 'tools.pace', 'tools.weather', 'tools.surveys', 'settings.pricing', 'settings.reviews', 'settings.stats'],
   fulfillment: ['support', 'creators', 'orders.render', 'orders.add_photo', 'tools.discounts', 'tools.pace', 'tools.weather', 'settings.stats', 'settings.design_needs'],
   support: ['support', 'hours', 'tools.discounts', 'tools.pace', 'tools.weather'],
   creators: ['creators', 'hours', 'tools.discounts'],

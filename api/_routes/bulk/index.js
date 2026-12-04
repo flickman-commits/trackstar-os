@@ -8,7 +8,8 @@
  *     create      { partnerName, raceName, raceYear, quantity, frameType, productSize, partnerOrderId?, stripeInvoiceUrl? }
  *     update      { id, ...fields }          any editable field, assigneeId included
  *     paid        { id, paid: bool }
- *     intake      { id, text }               paste or CSV; returns what was added and any problems
+ *     step        { id, key, done }          tick an onboarding step done by hand (runner link sent, logo in, ...)
+ *     intake      { id, text, race? }        paste or CSV, for one of the order's races; returns what was added and any problems
  *     remove-runner { id, orderNumber }
  *     update-runner { id, orderNumber, runnerName?, address? }
  *     research    { id, limit? }             research the next batch of unresearched runners
@@ -18,24 +19,24 @@
  *     delete      { id }                     admins only; refused if paid; removes the runners and the unpaid Shopify draft
  */
 import { syncShopifyBulkOrders } from '../../../server/domain/bulk/shopifyBulk.js'
-import { paymentStatus, syncDraftStatus, setPaymentStatus, deleteRun } from '../../../server/domain/bulk/billing.js'
+import { paymentStatus, syncDraftStatus, setPaymentStatus, deleteRun, frameOptions } from '../../../server/domain/bulk/billing.js'
 import { shopifyAdminUrl } from '../../../server/lib/links.js'
 import prisma from '../../_lib/prisma.js'
 import { setCors, requireAdmin } from '../../_lib/auth.js'
-import { requireAdminRole, recordAudit } from '../../_lib/users.js'
+import { requireAdminRole, seesBulkMoney, recordAudit } from '../../_lib/users.js'
 import {
   nextNumber, dueDateFor, verifiedRaceDate, parseRunnerList, addRunners, readiness, researchPending,
-  addressComplete, normalizeZip, FRAME_OPTIONS, SIZE_OPTIONS, isAllowedFileUrl,
+  addressComplete, normalizeZip, FRAME_OPTIONS, SIZE_OPTIONS, isAllowedFileUrl, racesOf, isMultiRace,
 } from '../../../server/domain/bulk/bulkOrders.js'
 import { queueRunnerSend, queueReadyRunners, holdRunner, sendRunnerNow, notReadyReason, notReadyFrom, sendStateOf, BulkSendError } from '../../../server/domain/bulk/send.js'
 import { getCanonicalRaceName } from '../../../server/scrapers/index.js'
 import { defaultAssigneeFor } from '../../../server/domain/orders/assignment.js'
 import { sendPublicError } from '../../../server/lib/publicError.js'
-import { seesMoney, withoutBulkMoney } from '../../_lib/money.js'
+import { withoutBulkMoney } from '../../_lib/money.js'
 import { bulkNeedingAttention } from '../../../server/domain/bulk/attention.js'
 
 const RUNNER_SELECT = {
-  id: true, orderNumber: true, lineItemIndex: true, runnerName: true, runnerNameOverride: true, customerEmail: true,
+  id: true, orderNumber: true, lineItemIndex: true, raceName: true, raceYear: true, runnerName: true, runnerNameOverride: true, customerEmail: true,
   shippingAddress: true, productionFileUrl: true, researchedAt: true, status: true, dueDate: true,
   bulkSendAfter: true, bulkSentAt: true, bulkSendError: true, arteloOrderData: true,
   runnerResearch: { select: { bibNumber: true, officialTime: true, officialPace: true, researchStatus: true, eventType: true }, take: 1, orderBy: { createdAt: 'desc' } },
@@ -50,6 +51,8 @@ function shapeRunner(r) {
     orderNumber: r.orderNumber,
     lineItemIndex: r.lineItemIndex,
     runnerName: r.runnerNameOverride || r.runnerName,
+    raceName: r.raceName,
+    raceYear: r.raceYear,
     email: r.customerEmail,
     address: r.shippingAddress || null,
     addressComplete: addressComplete(r.shippingAddress),
@@ -106,6 +109,8 @@ function progressOf(runners) {
   }
 }
 
+/** Steps of a charity's onboarding that only a person knows are done (src/components/bulk/CharitySteps.tsx). */
+const STEP_KEYS = ['runnerLinkSent', 'logoReceived', 'beigeOk', 'designApproved']
 const EDITABLE = ['partnerName', 'raceName', 'raceYear', 'quantity', 'frameType', 'productSize', 'stripeInvoiceUrl', 'productionFileUrl', 'previewImageUrl', 'raceDate', 'dueDate', 'status', 'intakeNote', 'notes', 'partnerOrderId', 'assigneeId']
 
 let lastBulkSync = 0
@@ -119,11 +124,12 @@ export default async function handler(req, res) {
   const actor = (await requireAdmin(req, res))
   if (!actor) return
 
-  // The discount and the invoice links show what the partner paid: admins only, like every price.
-  const noMoney = b => (seesMoney(actor) ? b : withoutBulkMoney(b))
+  // The discount and the invoice links show what the partner paid: admins and whoever invoices bulk orders.
+  const money = await seesBulkMoney(actor)
+  const noMoney = b => (money ? b : withoutBulkMoney(b))
   try {
     if (req.method === 'GET') {
-      if (req.query?.options) return res.status(200).json({ frames: FRAME_OPTIONS, sizes: SIZE_OPTIONS })
+      if (req.query?.options) return res.status(200).json({ frames: (await frameOptions()).map(f => f.value), sizes: SIZE_OPTIONS })
       // The Standard view's "Bulk orders" panel: runs near or past race day.
       if (req.query?.attention) return res.status(200).json({ runs: await bulkNeedingAttention() })
       if (req.query?.id) {
@@ -186,8 +192,11 @@ export default async function handler(req, res) {
 
     if (action === 'update') {
       const data = {}
+      // Its races and counts live in `races` once there are several: those change in the order form (billing update).
+      const multi = isMultiRace(bulk)
       for (const k of EDITABLE) {
         if (!(k in body)) continue
+        if (multi && ['raceName', 'raceYear', 'quantity', 'raceDate'].includes(k)) continue
         let v = body[k]
         if (k === 'raceYear' || k === 'quantity') v = v === null || v === '' ? null : Number(v)
         if (k === 'raceDate' || k === 'dueDate') v = v ? new Date(v) : null
@@ -207,6 +216,11 @@ export default async function handler(req, res) {
       }
       // A race date set by hand resets the due date unless one was also given.
       if ('raceDate' in data && !('dueDate' in data)) data.dueDate = dueDateFor(data.raceDate)
+      // One race, kept in step with `races` when it is there.
+      if (Array.isArray(bulk.races) && !multi && ('raceName' in data || 'raceYear' in data || 'quantity' in data)) {
+        const [l] = racesOf(bulk)
+        data.races = [{ ...l, raceName: data.raceName ?? l.raceName, raceYear: data.raceYear ?? l.raceYear, quantity: data.quantity ?? l.quantity }]
+      }
       const updated = await prisma.bulkOrder.update({ where: { id: bulk.id }, data })
       // Runners follow the order's race, year, product and due date.
       const follow = {}
@@ -214,10 +228,23 @@ export default async function handler(req, res) {
       if (data.raceYear) follow.raceYear = data.raceYear
       if (data.frameType) follow.frameType = data.frameType
       if (data.productSize) follow.productSize = data.productSize
-      if ('dueDate' in data) follow.dueDate = data.dueDate
+      // Spread over several races, each runner's date follows their race, not the order's.
+      if ('dueDate' in data && !multi) follow.dueDate = data.dueDate
       if (Object.keys(follow).length) await prisma.order.updateMany({ where: { bulkOrderId: bulk.id }, data: follow })
       await audit(`Edited bulk order ${bulk.number} (${Object.keys(data).join(', ') || 'nothing'})`, { fields: Object.keys(data) })
       return res.status(200).json({ bulkOrder: noMoney(await loadOne(updated.id)) })
+    }
+
+    // An onboarding step ticked (or unticked) by hand on the order page's checklist.
+    if (action === 'step') {
+      const key = String(body.key || '')
+      if (!STEP_KEYS.includes(key)) return res.status(400).json({ error: 'Unknown step' })
+      const steps = { ...(bulk.steps && typeof bulk.steps === 'object' ? bulk.steps : {}) }
+      if (body.done) steps[key] = new Date().toISOString()
+      else delete steps[key]
+      await prisma.bulkOrder.update({ where: { id: bulk.id }, data: { steps } })
+      await audit(`${body.done ? 'Ticked' : 'Unticked'} "${key}" on bulk order ${bulk.number}`, { key })
+      return res.status(200).json({ bulkOrder: noMoney(await loadOne(bulk.id)) })
     }
 
     // Invoice not sent / sent / paid. Shopify moves it on its own (syncDraftStatus, the import); this is the hand override.
@@ -240,7 +267,7 @@ export default async function handler(req, res) {
 
     if (action === 'intake') {
       const { rows, problems } = parseRunnerList(body.text)
-      const created = await addRunners(bulk, rows)
+      const created = await addRunners(bulk, rows, body.race?.raceName ? { raceName: String(body.race.raceName), raceYear: Number(body.race.raceYear) } : null)
       if (created.length) await audit(`Added ${created.length} runner${created.length === 1 ? '' : 's'} to bulk order ${bulk.number}`)
       if (created.length && bulk.status === 'collecting' && rows.every(r => addressComplete(r.address))) {
         // Leave status alone; "collecting" ends when the person says so.

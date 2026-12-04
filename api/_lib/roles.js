@@ -50,6 +50,7 @@ export const CAPABILITIES = [
   { id: 'orders.render', group: 'Can also do', label: 'Approve automated designs', blurb: 'Create and approve standard prints' },
   { id: 'orders.add_photo', group: 'Can also do', label: 'Add customer photos', blurb: 'Put an emailed photo on a print; can bill the customer the Photo Add-On' },
   { id: 'orders.message_customer', group: 'Can also do', label: 'Email customers on custom orders', blurb: 'Send proofs and questions from an order' },
+  { id: 'bulk.invoice', group: 'Can also do', label: 'Invoice bulk orders', blurb: 'Set the discount on a bulk order, see its prices, and build and send its Shopify invoice' },
   { id: 'tools.samples', group: 'Can also do', label: 'Send samples', blurb: 'Places real orders with the print partner' },
   { id: 'tools.discounts', group: 'Tools', label: 'Discount codes' },
   { id: 'tools.pace', group: 'Tools', label: 'Pace calculator' },
@@ -66,7 +67,7 @@ export const grantable = list => [...new Set((Array.isArray(list) ? list : []).f
 const EDITABLE_ROLES = ROLES.filter(r => r !== 'admin')
 
 export const DEFAULT_CAPS = {
-  sales: ['sales', 'creators', 'tools.discounts', 'tools.pace', 'tools.weather', 'tools.surveys', 'settings.pricing', 'settings.reviews', 'settings.stats'],
+  sales: ['sales', 'bulk.invoice', 'creators', 'tools.discounts', 'tools.pace', 'tools.weather', 'tools.surveys', 'settings.pricing', 'settings.reviews', 'settings.stats'],
   fulfillment: ['support', 'creators', 'orders.render', 'orders.add_photo', 'tools.discounts', 'tools.pace', 'tools.weather', 'settings.stats', 'settings.design_needs'],
   support: ['support', 'hours', 'tools.discounts', 'tools.pace', 'tools.weather'],
   creators: ['creators', 'hours', 'tools.discounts'],
@@ -85,7 +86,7 @@ export function normalizeRole(role) {
 // `_known` predates all of these). A role gets a new capability's default
 // until an admin saves the table again, so "on by default" holds for a
 // workspace whose roles were set up before the capability existed.
-const ADDED_LATER = ['hours', 'orders.add_photo', 'settings.pricing', 'support.own']
+const ADDED_LATER = ['hours', 'orders.add_photo', 'settings.pricing', 'support.own', 'bulk.invoice']
 
 function clean(map) {
   const known = new Set(Array.isArray(map?._known) ? map._known : [...GRANTABLE].filter(c => !ADDED_LATER.includes(c)))

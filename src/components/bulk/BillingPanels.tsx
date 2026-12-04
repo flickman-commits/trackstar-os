@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react'
 import { Loader2, Upload, Download, X, Copy, AlertTriangle, ExternalLink, Send, Receipt, Flag, HeartHandshake, Building2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { apiFetch } from '@/lib/api'
-import { useAuth } from '@/lib/auth'
 import PrintPicker, { type PrintOption } from '@/components/PrintPicker'
 import { btnPrimary, btnSecondary, btnGhost, inputBase, fieldLabel } from '@/lib/ui'
 import { useArmed } from '@/lib/useArmed'
@@ -10,17 +9,20 @@ import { putUpload } from '../../lib/putUpload'
 
 /**
  * A bulk order's billing (server/domain/bulk/billing.js): the organization,
- * one race, what we agreed (standard or co-branded prints, the discount,
- * where it ships) and its Shopify invoice, all on the bulk order itself.
+ * its races (one, or prints spread over several, some still to be decided),
+ * what we agreed (standard or co-branded prints, one size and frame, the
+ * discount, where it ships) and its Shopify invoice, all on the bulk order.
  */
 
 const API_BASE = import.meta.env.VITE_API_URL || ''
 
 type Address = { company: string; name: string; address1: string; address2: string; city: string; province: string; zip: string; country: string }
 const blankAddress = (): Address => ({ company: '', name: '', address1: '', address2: '', city: '', province: '', zip: '', country: 'US' })
-type Line = { id?: string; raceName: string; raceYear: string; eventNote: string; quantity: string; productSize: string; frameType: string }
-/** Race, year, event, quantity, size, frame, remove: the columns of a line, header and rows alike. */
-const LINE_GRID = 'grid grid-cols-[minmax(0,1fr)_76px_72px_96px_190px_minmax(0,0.8fr)_32px] gap-2'
+/** A race on the order, or (tbd) prints the buyer has not given to a race yet. */
+type Line = { raceName: string; raceYear: string; eventNote: string; quantity: string; tbd?: boolean }
+/** Race, year, quantity, events, remove: the columns of a line, header and rows alike. */
+const LINE_GRID = 'grid grid-cols-[minmax(0,1.4fr)_76px_72px_minmax(0,1fr)_32px] gap-2'
+export type CharityTier = { from: number; tier: number; name: string; discountPercent: number; cobranded: boolean; cobrandedFrom: number; samples: number; invoiceDays?: number }
 type CatalogPrint = PrintOption & { race: string }
 export type PartnerType = 'race' | 'charity' | 'corporate'
 type DesignOrder = { id: string; orderNumber: string; raceName: string; raceYear: number; designStatus: string }
@@ -32,25 +34,36 @@ const PARTNER_TYPES: { key: PartnerType; label: string; line: string; icon: type
   { key: 'corporate', label: 'Corporate partner', line: 'A company buying prints for its employees or clients', icon: Building2, org: 'Company', orgPlaceholder: 'Acme Running Club' },
 ]
 
-const blankLine = (prev?: Line): Line => ({ raceName: prev?.raceName || '', raceYear: prev?.raceYear || String(new Date().getFullYear()), eventNote: '', quantity: '', productSize: prev?.productSize || '8x10', frameType: prev?.frameType || 'Unframed' })
+const blankLine = (prev?: Line): Line => ({ raceName: '', raceYear: prev?.raceYear || String(new Date().getFullYear()), eventNote: '', quantity: '' })
+/** A frame as the store names it ("Black Oak"), falling back to our own word for it. */
+const frameLabel = (labels: Record<string, string> | undefined, frame: string) => labels?.[frame] || frame
 
 type EventFile = { event: string | null; label: string; runners: number | null; file: { uploadedAt: string | null; checkedAt: string | null; ok: boolean | null; problems: string[] } | null }
 export type Billing = {
   id: string; number: string; partnerName: string; contactName: string | null; contactEmail: string | null; contactPhone: string | null
   raceName: string; raceYear: number; events: string | null; quantity: number; productSize: string; frameType: string; dueDate: string | null
-  billingAddress: Address | null; printKind: 'standard' | 'cobranded'; partnerType?: PartnerType | null; partnerOrderId?: string | null; discountKind: 'percent' | 'amount' | null; discountPercent: number | null; discountCents: number | null
+  billingAddress: Address | null; printKind: 'standard' | 'cobranded'; partnerType?: PartnerType | null; partnerOrderId?: string | null; discountKind: 'percent' | 'amount' | 'price' | null; discountPercent: number | null; discountCents: number | null; unitPriceCents?: number | null
   discountNote: string | null; shipping: 'runner' | 'organization'; shipToAddress: Address | null
   shopifyDraftId: string | null; shopifyDraftName: string | null; invoiceUrl: string | null; invoiceSentAt: string | null
   shopifyOrderName: string | null; paidAt: string | null; adminUrl?: string | null; notes: string | null
   /** Co-branded: a production file per distance and its check. event null is the main event. */
   files?: EventFile[]
+  /** Co-branded: the files of each race on the order. */
+  raceFiles?: { raceName: string; raceYear: number; files: EventFile[] }[]
+  /** Each race: how many prints, its date, when its names are due, how many runners are in. raceName null is prints still to be decided. */
+  lines?: BillingLine[]
+  /** A charity's program tier, from how many prints it bought. */
+  tier?: CharityTier
+  /** Whether the person looking builds and sends invoices (admins, and the bulk.invoice capability). */
+  canInvoice?: boolean
 }
+export type BillingLine = { raceName: string | null; raceYear: number | null; quantity: number; events: string | null; raceDate: string | null; namesDue: string | null; entered: number }
 type PastDetails = {
   partnerName: string; contactName: string | null; contactEmail: string | null; contactPhone: string | null; billingAddress: Address | null
   printKind: 'standard' | 'cobranded'; shipping: 'runner' | 'organization'; shipToAddress: Address | null; partnerType?: PartnerType | null
-  discountKind?: 'percent' | 'amount' | null; discountPercent?: number | null; discountCents?: number | null; discountNote?: string | null
+  discountKind?: 'percent' | 'amount' | 'price' | null; discountPercent?: number | null; discountCents?: number | null; discountNote?: string | null
 }
-type Quote = { lines: { number: string; raceName: string; raceYear: number; quantity: number; productSize: string; frameType: string; unitCents?: number; subtotalCents?: number | null; missing?: string; priceNote?: string }[]; subtotalCents: number; discountCents: number; totalCents: number; missing: string[] }
+type Quote = { percentOff?: number; keep?: { unitCostCents: number; costCents: number; feeCents: number; keepCents: number; marginPercent: number } | null; lines: { key?: string; number: string; raceName: string | null; raceYear: number | null; quantity: number; productSize: string; frameType: string; unitCents?: number; subtotalCents?: number | null; missing?: string; priceNote?: string }[]; subtotalCents: number; discountCents: number; totalCents: number; missing: string[] }
 
 const money = (cents: number) => `$${(cents / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 
@@ -76,24 +89,31 @@ function AddressFields({ value, onChange, withCompany = false }: { value: Addres
 }
 
 /**
- * New bulk order: who, the race, how many, when it ships, and the terms. With
- * `order`, the same form edits it; once the
- * invoice is out only the fulfillment date and the notes still change.
+ * New bulk order: who, the races and how many prints each, and the terms. With
+ * `order`, the same form edits it; once the invoice is out the price stands,
+ * and what still changes is which races the prints go to, the ship date and
+ * the notes.
  */
 export function OrderModal({ order, onClose, onCreated }: { order?: Billing; onClose: () => void; onCreated: (order: Billing) => void }) {
-  // The discount is money: admins set it (api/_routes/bulk/deals.js ignores it from anyone else).
-  const { isAdmin } = useAuth()
-  const [opts, setOpts] = useState<{ events: string[]; sizes: string[]; frames: string[] }>({ events: ['Marathon', 'Half Marathon', '10 Miler', '10K', '8K', '5K'], sizes: ['8x10', '12x18', '16x24'], frames: ['Unframed', 'Natural Premium Oak', 'Black Premium Oak'] })
+  // The discount is money: whoever invoices bulk orders sets it (api/_routes/bulk/billing.js ignores it from anyone else).
+  const [opts, setOpts] = useState<{ events: string[]; sizes: string[]; frames: string[]; frameLabels?: Record<string, string>; canInvoice?: boolean; charityTiers?: CharityTier[]; maxDiscountPercent?: number }>({ events: ['Marathon', 'Half Marathon', '10 Miler', '10K', '8K', '5K'], sizes: ['8x10', '12x18', '16x24'], frames: ['Unframed', 'Natural Premium Oak', 'Black Premium Oak'] })
+  const canInvoice = Boolean(opts.canInvoice)
   const [f, setF] = useState(() => order ? {
     partnerName: order.partnerName, contactName: order.contactName || '', contactEmail: order.contactEmail || '', contactPhone: order.contactPhone || '',
     printKind: order.printKind, discountKind: order.discountKind || '', discountPercent: order.discountPercent != null ? String(order.discountPercent) : '',
-    discountDollars: order.discountCents != null ? String(order.discountCents / 100) : '', discountNote: order.discountNote || '', shipping: order.shipping, notes: order.notes || '',
-  } : { partnerName: '', contactName: '', contactEmail: '', contactPhone: '', printKind: 'standard', discountKind: '', discountPercent: '', discountDollars: '', discountNote: '', shipping: 'runner', notes: '' })
+    discountDollars: order.discountCents != null ? String(order.discountCents / 100) : '', unitPriceDollars: order.unitPriceCents != null ? String(order.unitPriceCents / 100) : '', discountNote: order.discountNote || '', shipping: order.shipping, notes: order.notes || '',
+  } : { partnerName: '', contactName: '', contactEmail: '', contactPhone: '', printKind: 'standard', discountKind: '', discountPercent: '', discountDollars: '', unitPriceDollars: '', discountNote: '', shipping: 'runner', notes: '' })
   const [billing, setBilling] = useState<Address>(() => ({ ...blankAddress(), ...(order?.billingAddress || {}) }))
   const [shipTo, setShipTo] = useState<Address>(() => ({ ...blankAddress(), ...(order?.shipToAddress || {}) }))
   const [lines, setLines] = useState<Line[]>(() => order
-    ? [{ id: order.id, raceName: order.raceName, raceYear: String(order.raceYear), eventNote: order.events || '', quantity: String(order.quantity), productSize: order.productSize, frameType: order.frameType }]
+    ? (order.lines?.length ? order.lines : [{ raceName: order.raceName, raceYear: order.raceYear, quantity: order.quantity, events: order.events }])
+        .map(l => l.raceName ? { raceName: l.raceName, raceYear: String(l.raceYear), eventNote: l.events || '', quantity: String(l.quantity) } : { raceName: '', raceYear: '', eventNote: '', quantity: String(l.quantity), tbd: true })
     : [blankLine()])
+  // One size and one frame for the whole order.
+  const [size, setSize] = useState(order?.productSize || '8x10')
+  const [frame, setFrame] = useState(order?.frameType || 'Unframed')
+  // What the races were when the form opened: after the invoice is out, they are only sent if someone moved prints.
+  const [linesAtOpen] = useState(() => JSON.stringify(lines))
   const [due, setDue] = useState(() => (order?.dueDate || '').slice(0, 10))
   // Who is buying: asked first on a new order.
   const [ptype, setPtype] = useState<PartnerType | null>(order?.partnerType || null)
@@ -123,11 +143,29 @@ export function OrderModal({ order, onClose, onCreated }: { order?: Billing; onC
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => setF(v => ({ ...v, [k]: e.target.value }))
   const setLine = (i: number, k: keyof Line, v: string) => setLines(ls => ls.map((l, j) => j === i ? { ...l, [k]: v } : l))
   const units = lines.reduce((n, l) => n + (parseInt(l.quantity, 10) || 0), 0)
+  const hasTbd = lines.some(l => l.tbd)
+  // A charity's tier follows how many prints it buys: it sets the kind of print and the discount.
+  const tier = ptype === 'charity' ? [...(opts.charityTiers || [])].reverse().find(t => units >= t.from) || null : null
+  const tierNo = tier?.tier ?? null
+  useEffect(() => {
+    if (order || !tier) return
+    setF(v => ({ ...v, printKind: tier.cobranded ? 'cobranded' : 'standard', ...(canInvoice && v.discountKind !== 'price' ? { discountKind: 'percent', discountPercent: String(tier.discountPercent) } : {}) }))
+    // Only when the tier itself changes, so what someone typed afterwards stays.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tierNo, canInvoice])
+  // A charity order starts as the program's print: 12x18 in the black frame.
+  useEffect(() => {
+    if (order || ptype !== 'charity') return
+    setSize('12x18')
+    setFrame(fr => fr === 'Unframed' && opts.frames.includes('Black Premium Oak') ? 'Black Premium Oak' : fr)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ptype])
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!locked && lines.some(l => !l.raceName.trim())) { toast.error(newRace ? 'Type the race name' : 'Choose the race'); return }
-    if (!due) { toast.error('Set the fulfillment date'); return }
+    if (lines.some(l => !l.tbd && !l.raceName.trim())) { toast.error(newRace ? 'Type the race name' : 'Choose the race on every line'); return }
+    if (locked && order && units !== order.quantity) { toast.error(`The invoice is for ${order.quantity} prints and these add up to ${units}. Move prints between races; the total stays.`); return }
+    const sentLines = lines.map(l => l.tbd ? { tbd: true, quantity: l.quantity } : { raceName: l.raceName, raceYear: l.raceYear, quantity: l.quantity, eventNote: l.eventNote })
     setBusy(true)
     try {
       const out = await billingApi<{ order: Billing }>({
@@ -137,8 +175,8 @@ export function OrderModal({ order, onClose, onCreated }: { order?: Billing; onC
         discountKind: f.discountKind || null,
         billingAddress: { ...billing, company: billing.company || f.partnerName, name: f.contactName },
         shipToAddress: f.shipping === 'organization' ? { ...shipTo, company: f.partnerName, name: f.contactName } : null,
-        ...(locked ? {} : { lines }),
-        fulfillmentDate: due,
+        ...(locked ? (JSON.stringify(lines) !== linesAtOpen ? { lines: sentLines } : {}) : { lines: sentLines, productSize: size, frameType: frame }),
+        ...(due ? { fulfillmentDate: due } : {}),
       })
       if (order) { toast.success(order.shopifyDraftId && !locked ? 'Saved. Update the invoice so it matches.' : 'Saved'); onCreated(out.order); return }
       toast.success(!order && ptype === 'race' && newRace ? `${out.order.number} created. Its design is in Partners` : `${out.order.number} created`)
@@ -190,10 +228,7 @@ export function OrderModal({ order, onClose, onCreated }: { order?: Billing; onC
             </div>
           </div>
         )}
-        {locked && <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-3 py-2">The invoice has gone out, so only the fulfillment date and the notes change here.</p>}
-
-        {/* When it ships: typed in, since an order can be for gifts long after the race. */}
-        <label className="block max-w-xs">{label('Fulfillment date (when the prints ship)')}<input type="date" required value={due} onChange={e => setDue(e.target.value)} className={`${inputBase} w-full`} /></label>
+        {locked && <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-3 py-2">The invoice has gone out, so the price stands. You can still move prints between races (the total stays {order?.quantity}), and change the ship date and the notes.</p>}
 
         {!locked && <>
         {/* Who */}
@@ -224,15 +259,18 @@ export function OrderModal({ order, onClose, onCreated }: { order?: Billing; onC
             {(['standard', 'cobranded'] as const).map(k => (
               <label key={k} className={`flex items-start gap-2 rounded-md border px-3 py-2 cursor-pointer ${f.printKind === k ? 'border-[#4600D6] bg-[#4600D6]/[0.04]' : 'border-border-gray'}`}>
                 <input type="radio" name="printKind" checked={f.printKind === k} onChange={() => setF(v => ({ ...v, printKind: k }))} className="mt-1 accent-[#4600D6]" />
-                <span className="text-sm"><span className="font-semibold">{k === 'standard' ? 'Standard' : 'Co-branded'}</span><span className="block text-xs text-off-black/55">{k === 'standard' ? 'Our race design, rendered automatically' : 'Their logo or design, made by the designer'}</span></span>
+                <span className="text-sm"><span className="font-semibold">{k === 'standard' ? 'Standard' : 'Co-branded'}</span><span className="block text-xs text-off-black/55">{k === 'standard' ? 'Our race design, rendered automatically' : tier && !tier.cobranded ? `Starts at ${tier.cobrandedFrom} prints for a charity` : 'Their logo or design, made by the designer'}</span></span>
               </label>
             ))}
           </div>
         </div>}
 
+        </>}
+
+        {/* The races: one, or the order's prints spread over several. Some can wait to be given to a race. */}
         <div>
-          <div className="flex items-center justify-between">{label(`Race · ${units} print${units === 1 ? '' : 's'}`)}
-            {!order && ptype === 'race' && (
+          <div className="flex items-center justify-between">{label(`${lines.length > 1 ? 'Races' : 'Race'} · ${units} print${units === 1 ? '' : 's'}${locked && order ? ` of ${order.quantity}` : ''}`)}
+            {!order && ptype === 'race' && lines.length === 1 && (
               <button type="button" onClick={() => { setNewRace(v => !v); setDesignId(''); setLines(ls => ls.map(l => ({ ...l, raceName: '' }))) }} className="text-[11px] text-[#4600D6] hover:underline">
                 {newRace ? 'Pick from our races instead' : 'New race, no design yet'}
               </button>
@@ -240,35 +278,62 @@ export function OrderModal({ order, onClose, onCreated }: { order?: Billing; onC
           </div>
           <div className="space-y-1.5">
             <div className={`${LINE_GRID} text-[11px] font-semibold text-off-black/45 uppercase tracking-wider`}>
-              <span>Race</span><span>Year</span><span>Qty</span><span>Size</span><span>Frame</span><span title="Internal: which events were sold. The lookup finds the race each runner ran.">Events (note)</span><span />
+              <span>Race</span><span>Year</span><span>Prints</span><span title="Internal: which events were sold. The lookup finds the race each runner ran.">Events (note)</span><span />
             </div>
             {lines.map((l, i) => (
               <div key={i} className={`${LINE_GRID} items-center`}>
-                {newRace
-                  ? <input required value={l.raceName} onChange={e => setLine(i, 'raceName', e.target.value.slice(0, 120))} placeholder="Race name, as the race writes it" className={inputBase} aria-label="Race name" autoFocus />
-                  : <PrintPicker<CatalogPrint> value={catalog?.find(c => c.race === l.raceName)?.title || null} options={catalog} placeholder={l.raceName || 'Choose the race'}
-                      onChange={c => setLine(i, 'raceName', c.race)} />}
-                <input required value={l.raceYear} onChange={e => setLine(i, 'raceYear', e.target.value.replace(/\D/g, '').slice(0, 4))} className={inputBase} aria-label="Year" />
-                <input required value={l.quantity} onChange={e => setLine(i, 'quantity', e.target.value.replace(/\D/g, ''))} placeholder="Qty" className={inputBase} aria-label="Quantity" />
-                <select value={l.productSize} onChange={e => setLine(i, 'productSize', e.target.value)} className={inputBase} aria-label="Size">{opts.sizes.map(o => <option key={o}>{o}</option>)}</select>
-                <select value={l.frameType} onChange={e => setLine(i, 'frameType', e.target.value)} className={inputBase} aria-label="Frame">{opts.frames.map(o => <option key={o}>{o}</option>)}</select>
-                <input value={l.eventNote} onChange={e => setLine(i, 'eventNote', e.target.value)} placeholder="Full 5, Half 5, 10K 3" className={inputBase} aria-label="Events (internal note)" />
-                <span />
+                {l.tbd
+                  ? <div className="col-span-2 text-sm text-off-black/70 px-1">To be decided <span className="text-xs text-off-black/45">paid for now, given to a race later</span></div>
+                  : <>
+                    {newRace
+                      ? <input required value={l.raceName} onChange={e => setLine(i, 'raceName', e.target.value.slice(0, 120))} placeholder="Race name, as the race writes it" className={inputBase} aria-label="Race name" autoFocus />
+                      : <PrintPicker<CatalogPrint> value={catalog?.find(c => c.race === l.raceName)?.title || null} options={catalog} placeholder={l.raceName || 'Choose the race'}
+                          onChange={c => setLine(i, 'raceName', c.race)} />}
+                    <input required value={l.raceYear} onChange={e => setLine(i, 'raceYear', e.target.value.replace(/\D/g, '').slice(0, 4))} className={inputBase} aria-label="Year" />
+                  </>}
+                <input required value={l.quantity} onChange={e => setLine(i, 'quantity', e.target.value.replace(/\D/g, ''))} placeholder="Qty" className={inputBase} aria-label="Prints" />
+                {l.tbd ? <span /> : <input value={l.eventNote} onChange={e => setLine(i, 'eventNote', e.target.value)} placeholder="Full 5, Half 5, 10K 3" className={inputBase} aria-label="Events (internal note)" />}
+                {lines.length > 1 ? <button type="button" onClick={() => setLines(ls => ls.filter((_, j) => j !== i))} className={btnGhost} title="Take this line off" aria-label="Remove line"><X className="w-3.5 h-3.5" /></button> : <span />}
               </div>
             ))}
           </div>
+          {!newRace && (
+            <div className="flex flex-wrap gap-3 mt-2">
+              <button type="button" onClick={() => setLines(ls => { const named = ls.filter(l => !l.tbd); return [...named, blankLine(named[named.length - 1]), ...ls.filter(l => l.tbd)] })} className="text-xs font-medium text-[#4600D6] hover:underline">+ Add another race</button>
+              {!hasTbd && <button type="button" onClick={() => setLines(ls => [...ls, { raceName: '', raceYear: '', eventNote: '', quantity: '', tbd: true }])} className="text-xs font-medium text-[#4600D6] hover:underline">+ Prints for a race to be decided</button>}
+            </div>
+          )}
+          {lines.length > 1 && <p className="text-[11px] text-off-black/45 mt-1.5">One invoice for all {units} prints. Each race gets its own runner list and its own names-due date, two weeks before race day.</p>}
         </div>
 
+        {!locked && <>
+        <div className="grid grid-cols-2 gap-2 max-w-md">
+          <label className="block">{label('Size (whole order)')}<select value={size} onChange={e => setSize(e.target.value)} className={`${inputBase} w-full`}>{opts.sizes.map(o => <option key={o}>{o}</option>)}</select></label>
+          <label className="block">{label('Frame (whole order)')}<select value={frame} onChange={e => setFrame(e.target.value)} className={`${inputBase} w-full`}>{[...new Set([...opts.frames, frame])].map(o => <option key={o} value={o}>{frameLabel(opts.frameLabels, o)}</option>)}</select></label>
+        </div>
+
+        {/* A charity's tier, from how many prints: what they get and the discount that goes with it. */}
+        {tier && (
+          <div className="rounded-md border border-[#4600D6]/30 bg-[#4600D6]/[0.04] px-3 py-2.5 text-sm">
+            <div className="font-semibold">Tier {tier.tier} · {tier.name} · {tier.discountPercent}% off</div>
+            <div className="text-xs text-off-black/60 mt-0.5">
+              {tier.tier === 3 ? `Under ${tier.cobrandedFrom} prints: our standard print, no logo. The invoice is good for ${tier.invoiceDays} days.` : tier.tier === 2 ? 'Their logo on our race design.' : 'A new design made from their brief.'}
+              {' '}Paid before any design work starts; the runner link goes out once it is.
+            </div>
+          </div>
+        )}
+
         {/* The terms */}
-        {isAdmin && <div className="grid grid-cols-2 gap-2">
+        {canInvoice && <div className="grid grid-cols-2 gap-2">
           <label className="block">{label('Discount')}
             <select value={f.discountKind} onChange={set('discountKind')} className={`${inputBase} w-full`}>
-              <option value="">None</option><option value="percent">Percent off</option><option value="amount">Dollars off the order</option>
+              <option value="">None</option><option value="percent">Percent off</option><option value="price">Price per print</option><option value="amount">Dollars off the order</option>
             </select>
           </label>
-          {f.discountKind === 'percent' && <label className="block">{label('Percent')}<input value={f.discountPercent} onChange={e => setF(v => ({ ...v, discountPercent: e.target.value.replace(/\D/g, '').slice(0, 3) }))} placeholder="15" className={`${inputBase} w-full`} /></label>}
+          {f.discountKind === 'percent' && <label className="block">{label('Percent')}<input value={f.discountPercent} onChange={e => setF(v => ({ ...v, discountPercent: e.target.value.replace(/\D/g, '').slice(0, 3) }))} placeholder="20" className={`${inputBase} w-full`} /></label>}
+          {f.discountKind === 'price' && <label className="block">{label('Price per print ($)')}<input value={f.unitPriceDollars} onChange={e => setF(v => ({ ...v, unitPriceDollars: e.target.value.replace(/[^\d.]/g, '') }))} placeholder="112" className={`${inputBase} w-full`} /></label>}
           {f.discountKind === 'amount' && <label className="block">{label('Dollars off')}<input value={f.discountDollars} onChange={e => setF(v => ({ ...v, discountDollars: e.target.value.replace(/[^\d.]/g, '') }))} placeholder="100" className={`${inputBase} w-full`} /></label>}
-          {f.discountKind && <label className="col-span-2 block">{label('Discount note (internal, never on the invoice)')}<input value={f.discountNote} onChange={set('discountNote')} placeholder="Why we gave it" className={`${inputBase} w-full`} /><span className="block text-[11px] text-off-black/45 mt-1">The customer sees "Bulk discount" on the invoice.</span></label>}
+          {f.discountKind && <label className="col-span-2 block">{label('Discount note (internal, never on the invoice)')}<input value={f.discountNote} onChange={set('discountNote')} placeholder={f.discountKind === 'price' ? 'The price we quoted them, and when' : 'Why we gave it'} className={`${inputBase} w-full`} /><span className="block text-[11px] text-off-black/45 mt-1">The customer sees "Bulk discount" on the invoice.{opts.maxDiscountPercent ? ` ${opts.maxDiscountPercent}% off is the most without Matt; a price we already quoted can go a little past it with a note here.` : ''}</span></label>}
         </div>}
 
         <div>
@@ -291,6 +356,9 @@ export function OrderModal({ order, onClose, onCreated }: { order?: Billing; onC
 
         </>}
 
+        {/* When it ships. Left empty, each race's prints are due after its race day. */}
+        <label className="block max-w-xs">{label(lines.length > 1 ? 'Ship date (optional: each race ships after its race day)' : 'Ship date (optional: set from race day when empty)')}<input type="date" value={due} onChange={e => setDue(e.target.value)} className={`${inputBase} w-full`} /></label>
+
         <label className="block">{label('Notes (internal)')}<textarea value={f.notes} onChange={set('notes')} rows={2} placeholder="Other markets interested for next year" className={`${inputBase} w-full`} /></label>
 
         <div className="flex justify-end gap-2 pt-1">
@@ -304,11 +372,22 @@ export function OrderModal({ order, onClose, onCreated }: { order?: Billing; onC
 
 /** A co-branded order's production files, one per distance. */
 export function ProductionFile({ order, onChanged }: { order: Billing; onChanged: () => void }) {
-  return <div className="space-y-3">{(order.files || []).map(f => <EventFileRow key={f.event || ''} order={order} entry={f} onChanged={onChanged} />)}</div>
+  const races = order.raceFiles?.length ? order.raceFiles : [{ raceName: order.raceName, raceYear: order.raceYear, files: order.files || [] }]
+  const several = races.length > 1
+  return (
+    <div className="space-y-3">
+      {races.map(r => (
+        <div key={`${r.raceName} ${r.raceYear}`} className="space-y-3">
+          {several && <div className="text-xs font-semibold text-off-black pt-1">{r.raceName} {r.raceYear}</div>}
+          {r.files.map(f => <EventFileRow key={f.event || ''} order={order} race={several ? r.raceName : null} entry={f} onChanged={onChanged} />)}
+        </div>
+      ))}
+    </div>
+  )
 }
 
 /** One distance's file: upload or replace it, and what the worker's check said. */
-function EventFileRow({ order, entry, onChanged }: { order: Billing; entry: EventFile; onChanged: () => void }) {
+function EventFileRow({ order, race, entry, onChanged }: { order: Billing; race: string | null; entry: EventFile; onChanged: () => void }) {
   const [busy, setBusy] = useState(false)
   const t = entry.file
   const upload = async (file: File) => {
@@ -317,14 +396,14 @@ function EventFileRow({ order, entry, onChanged }: { order: Billing; entry: Even
       const { path, uploadUrl } = await billingApi<{ path: string; uploadUrl: string }>({ action: 'template-upload', id: order.id, fileName: file.name })
       const res = await putUpload(uploadUrl, { headers: { 'Content-Type': 'application/postscript', 'x-upsert': 'true' }, body: file })
       if (!res.ok) throw new Error(`The upload failed (${res.status})`)
-      await billingApi({ action: 'template-saved', id: order.id, path, event: entry.event })
+      await billingApi({ action: 'template-saved', id: order.id, path, event: entry.event, race })
       toast.success('Uploaded. The render worker checks it on its next check-in.')
       onChanged()
     } catch (err) { toast.error((err as Error).message) } finally { setBusy(false) }
   }
   const download = async () => {
     try {
-      const r = await apiFetch(`${API_BASE}/api/bulk/billing?id=${encodeURIComponent(order.id)}&template=1${entry.event ? `&event=${encodeURIComponent(entry.event)}` : ''}`)
+      const r = await apiFetch(`${API_BASE}/api/bulk/billing?id=${encodeURIComponent(order.id)}&template=1${entry.event ? `&event=${encodeURIComponent(entry.event)}` : ''}${race ? `&race=${encodeURIComponent(race)}` : ''}`)
       const out = await r.json().catch(() => ({}))
       if (!r.ok || !out.url) throw new Error(out.error || 'Could not get the file')
       window.location.href = out.url
@@ -372,12 +451,12 @@ function EventFileRow({ order, entry, onChanged }: { order: Billing; entry: Even
  * from /api/bulk/billing) and reloads after a change.
  */
 export function InvoiceCard({ order, onChanged }: { order: Billing; onChanged: () => void }) {
-  const { isAdmin } = useAuth()
+  // Prices and the invoice: admins, and whoever has "Invoice bulk orders".
+  const isAdmin = Boolean(order.canInvoice)
   const [quote, setQuote] = useState<Quote | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const { arm, isArmed } = useArmed()
 
-  // Prices are admins' only.
   useEffect(() => {
     if (!isAdmin) return
     apiFetch(`${API_BASE}/api/bulk/billing?id=${encodeURIComponent(order.id)}&quote=1`).then(r => r.ok ? r.json() : null).then(setQuote).catch(() => setQuote(null))
@@ -403,7 +482,7 @@ export function InvoiceCard({ order, onChanged }: { order: Billing; onChanged: (
     } catch (err) { toast.error((err as Error).message) } finally { setBusy(null) }
   }
 
-  const discount = order.discountKind === 'percent' ? `${order.discountPercent}% off` : order.discountKind === 'amount' ? `${money(order.discountCents || 0)} off` : 'No discount'
+  const discount = order.discountKind === 'percent' ? `${order.discountPercent}% off` : order.discountKind === 'amount' ? `${money(order.discountCents || 0)} off` : order.discountKind === 'price' ? `${money(order.unitPriceCents || 0)} a print${quote?.percentOff ? ` (${quote.percentOff}% off)` : ''}` : 'No discount'
   const row = 'w-full inline-flex items-center justify-center gap-1.5'
   return (
     <div className="bg-subtle-gray border border-border-gray rounded-md p-3 space-y-3">
@@ -417,14 +496,24 @@ export function InvoiceCard({ order, onChanged }: { order: Billing; onChanged: (
           <div className="text-off-black/70">{discount}{order.discountNote ? <span className="text-off-black/45"> · {order.discountNote}</span> : null}</div>
           {quote && (
             <>
+              {quote.lines.length > 1 && quote.lines.map((l, i) => (
+                <div key={l.key || i} className="flex justify-between gap-2 text-off-black/55"><span className="min-w-0 truncate">{l.quantity} × {l.raceName ? `${l.raceName} ${l.raceYear}` : 'To be decided'}</span><span>{l.subtotalCents != null ? money(l.subtotalCents) : '—'}</span></div>
+              ))}
               <div className="flex justify-between text-off-black/55"><span>Subtotal</span><span>{money(quote.subtotalCents)}</span></div>
               {quote.discountCents > 0 && <div className="flex justify-between text-off-black/55"><span>Discount</span><span>−{money(quote.discountCents)}</span></div>}
               <div className="flex justify-between font-bold text-off-black text-sm pt-0.5"><span>Total</span><span>{money(quote.totalCents)}</span></div>
               <div className="text-[11px] text-off-black/45">Free shipping, prices from Shopify</div>
+              {quote.keep && (
+                <div className="mt-2 pt-2 border-t border-border-gray" title={`Each print costs us ${money(quote.keep.unitCostCents)} to make and ship to a runner (Artelo's price today). Card fee ${money(quote.keep.feeCents)}.`}>
+                  <div className="flex justify-between text-off-black/55"><span>Prints and shipping</span><span>−{money(quote.keep.costCents)}</span></div>
+                  <div className="flex justify-between text-off-black/55"><span>Card fee</span><span>−{money(quote.keep.feeCents)}</span></div>
+                  <div className={`flex justify-between font-semibold ${quote.keep.keepCents < 0 ? 'text-red-600' : 'text-emerald-700'}`}><span>We keep</span><span>{money(quote.keep.keepCents)} · {quote.keep.marginPercent}%</span></div>
+                </div>
+              )}
             </>
           )}
           {quote && quote.missing.length > 0 && <p className="text-red-600">{quote.missing.join('; ')}</p>}
-          {quote?.lines.map(l => l.priceNote && <p key={l.number} className="text-off-black/55">{l.priceNote}.</p>)}
+          {quote?.lines.map((l, i) => l.priceNote && <p key={l.key || i} className="text-off-black/55">{l.priceNote}.</p>)}
         </div>
       )}
       {isAdmin && !order.paidAt && quote && (
@@ -443,7 +532,7 @@ export function InvoiceCard({ order, onChanged }: { order: Billing; onChanged: (
           {order.invoiceUrl && !order.paidAt && <button onClick={() => navigator.clipboard.writeText(order.invoiceUrl!).then(() => toast.success('Customer payment link copied'))} className="inline-flex items-center gap-1.5 text-xs font-medium text-[#4600D6] hover:underline underline-offset-2"><Copy className="w-3.5 h-3.5" /> Copy customer payment link</button>}
         </div>
       )}
-      {!isAdmin && !order.paidAt && <p className="text-xs text-off-black/50">Matt handles the invoice.</p>}
+      {!isAdmin && !order.paidAt && <p className="text-xs text-off-black/50">Building and sending the invoice needs the "Invoice bulk orders" permission.</p>}
       {order.invoiceSentAt && !order.paidAt && <p className="text-[11px] text-off-black/45">Emailed {new Date(order.invoiceSentAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}. Turns paid on its own once they pay.</p>}
       {order.paidAt && <p className="text-xs font-medium text-green-700">Paid{order.shopifyOrderName ? ` · ${order.shopifyOrderName}` : ''}</p>}
       {order.notes && <p className="text-xs text-off-black/60 whitespace-pre-wrap border-t border-border-gray pt-2">{order.notes}</p>}

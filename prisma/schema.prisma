@@ -325,7 +325,7 @@ model RunnerResearch {
   @@index([researchStatus])
 }
 
-// A partner's bulk order of prints for one race: who pays and the invoice, the runner list,
+// A partner's bulk order of prints, for one race or spread across several: who pays and the invoice, the runner list,
 // the co-branded production file, and the Artelo sheet that ships it. Runners
 // are real Order rows (trackstarOrderType "bulk") so research, weather, the
 // filename convention and the order modal all work on them unchanged.
@@ -335,7 +335,14 @@ model BulkOrder {
   partnerName       String
   raceName          String
   raceYear          Int
-  quantity          Int       @default(0) // What was invoiced; the runner count may differ
+  quantity          Int       @default(0) // What was invoiced, across every race; the runner count may differ
+  // The races the prints are spread across: [{ raceName, raceYear, quantity, events }],
+  // raceName null for prints not given to a race yet. Null on an order made
+  // before this, which is its raceName / raceYear / quantity. On a newer one
+  // raceName and raceYear above are its first race. One size and frame per order.
+  races             Json?
+  // Onboarding steps ticked by hand (the runner link sent, the logo in, beige approved, the design approved): { key: ISO date }
+  steps             Json?
   frameType         String    @default("Natural Premium Oak") // Artelo framing value
   productSize       String    @default("12x18")
   stripeInvoiceUrl  String? // Older orders: the Stripe payment link (new ones are invoiced through Shopify below)
@@ -370,7 +377,8 @@ model BulkOrder {
   billingAddress    Json? // { company, name, address1, address2, city, province, zip, country }
   printKind         String    @default("standard") // standard: our race design, rendered by the worker; cobranded: theirs, from its own production file
   events            String? // Internal: which events were sold ("Full 5, Half 5, 10K 3"); the lookup finds each runner's
-  discountKind      String? // percent | amount
+  discountKind      String? // percent | amount | price (a price per print, unitPriceCents)
+  unitPriceCents    Int? // 11200 = each print is $112.00: a price we quoted, whatever the list price is now
   discountPercent   Int? // 15 = 15% off
   discountCents     Int? // 5000 = $50.00 off
   currency          String    @default("USD")

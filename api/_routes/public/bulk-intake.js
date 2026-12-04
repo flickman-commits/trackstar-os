@@ -1,8 +1,9 @@
 /**
  * /api/public/bulk-intake - the partner's side of a bulk order.
  *
- *   GET  ?token=            who this is for, the race, how many are in so far
- *   POST { token, runners: [{ firstName, lastName, email?, address:{...} }] }
+ *   GET  ?token=            who this is for, its races, how many are in so far for each
+ *   POST { token, race?: { raceName, raceYear }, runners: [{ firstName, lastName, email?, address:{...} }] }
+ *        `race` says which of the order's races these runners ran; needed when it has more than one
  *   POST { token, action: 'remove', id }                         partner link only
  *   POST { token, action: 'edit', id, firstName?, lastName?, address? }  partner link only
  *
@@ -18,7 +19,7 @@ import prisma from '../../_lib/prisma.js'
 import { setCors } from '../../_lib/auth.js'
 import { recordAudit } from '../../_lib/users.js'
 import { checkRateLimitDurable } from '../../../server/lib/publicRateLimit.js'
-import { addRunners, addressComplete, orgShipTo, normalizeZip, usZipProblem, inProduction } from '../../../server/domain/bulk/bulkOrders.js'
+import { addRunners, addressComplete, orgShipTo, normalizeZip, usZipProblem, inProduction, racesOf, isMultiRace, onLine, withRaceDates } from '../../../server/domain/bulk/bulkOrders.js'
 
 function clientIp(req) {
   const fwd = req.headers['x-forwarded-for']
@@ -27,7 +28,12 @@ function clientIp(req) {
 
 const MAX_PER_SUBMIT = 500
 
-const LOCK_SELECT = { id: true, orderNumber: true, runnerName: true, status: true, bulkSentAt: true, arteloOrderData: true, shippingAddress: true, customerEmail: true }
+/** A charity's list opens once its invoice is paid: the prints are theirs to hand out from then. */
+const waitingOnPayment = bulk => bulk.partnerType === 'charity' && !bulk.paidAt
+/** Runner names are due this long before race day. */
+const NAMES_DUE_DAYS = 14
+
+const LOCK_SELECT = { id: true, orderNumber: true, raceName: true, raceYear: true, runnerName: true, status: true, bulkSentAt: true, arteloOrderData: true, shippingAddress: true, customerEmail: true }
 
 function cleanAddress(a = {}) {
   return normalizeZip({
@@ -63,8 +69,8 @@ export default async function handler(req, res) {
       const count = kind === 'runner' ? null : await prisma.order.count({ where: { bulkOrderId: bulk.id } })
       // The partner sees who is on the list, names only; nobody's address
       // is echoed back over a link.
-      const received = kind === 'runner' ? null : (await prisma.order.findMany({ where: { bulkOrderId: bulk.id }, orderBy: { lineItemIndex: 'asc' }, select: { orderNumber: true, runnerName: true, shippingAddress: true, createdAt: true, status: true, bulkSentAt: true, arteloOrderData: true } }))
-        .map(r => ({ id: r.orderNumber, name: r.runnerName, city: r.shippingAddress?.city || null, at: r.createdAt, locked: inProduction(r) }))
+      const received = kind === 'runner' ? null : (await prisma.order.findMany({ where: { bulkOrderId: bulk.id }, orderBy: { lineItemIndex: 'asc' }, select: { orderNumber: true, runnerName: true, raceName: true, raceYear: true, bulkDnfAt: true, shippingAddress: true, createdAt: true, status: true, bulkSentAt: true, arteloOrderData: true } }))
+        .map(r => ({ id: r.orderNumber, name: r.runnerName, raceName: r.raceName, raceYear: r.raceYear, city: r.shippingAddress?.city || null, at: r.createdAt, locked: inProduction(r) }))
       let previewImageUrl = null
       if (kind === 'partner') {
         previewImageUrl = bulk.previewImageUrl || null
@@ -73,7 +79,23 @@ export default async function handler(req, res) {
           previewImageUrl = proof?.imageUrl || proof?.thumbnailUrl || null
         }
       }
+      // Its races, with how many prints each has and how many runners are in.
+      // The runner link gets the names only, to choose from.
+      const multi = isMultiRace(bulk)
+      const all = racesOf(bulk)
+      const onRace = kind === 'runner' ? [] : await prisma.order.findMany({ where: { bulkOrderId: bulk.id, bulkDnfAt: null }, select: { raceName: true, raceYear: true } })
+      const races = (await withRaceDates(all.filter(l => l.raceName))).map(l => kind === 'runner'
+        ? { raceName: l.raceName, raceYear: l.raceYear }
+        : {
+            raceName: l.raceName, raceYear: l.raceYear, quantity: l.quantity,
+            entered: multi ? onRace.filter(r => onLine(l, r)).length : onRace.length,
+            raceDate: l.raceDate ? new Date(l.raceDate).toISOString() : null,
+            namesDue: l.raceDate ? new Date(new Date(l.raceDate).getTime() - NAMES_DUE_DAYS * 864e5).toISOString() : null,
+          })
       return res.status(200).json({
+        waitingOnPayment: waitingOnPayment(bulk),
+        races,
+        undecided: kind === 'runner' ? null : all.filter(l => !l.raceName).reduce((n, l) => n + l.quantity, 0),
         received,
         previewImageUrl,
         partnerName: bulk.partnerName,
@@ -91,6 +113,7 @@ export default async function handler(req, res) {
     }
 
     if (req.method !== 'POST') return res.status(405).json({ error: 'method_not_allowed' })
+    if (waitingOnPayment(bulk)) return res.status(409).json({ error: 'not_paid' })
 
     // The partner can take someone off their own list. Partner link only,
     // and only a runner that belongs to this order and has no print yet.
@@ -136,7 +159,7 @@ export default async function handler(req, res) {
           prisma.runnerResearch.deleteMany({ where: { orderId: runner.id } }),
           prisma.order.delete({ where: { id: runner.id } }),
         ])
-        const [created] = await addRunners(bulk, [{ runnerName: name, email: runner.customerEmail || null, address: address || {} }])
+        const [created] = await addRunners(bulk, [{ runnerName: name, email: runner.customerEmail || null, address: address || {} }], { raceName: runner.raceName, raceYear: runner.raceYear })
         id = created?.orderNumber || null
       } else if (address !== runner.shippingAddress) {
         await prisma.order.update({ where: { id: runner.id }, data: { shippingAddress: address } })
@@ -172,7 +195,18 @@ export default async function handler(req, res) {
       const entered = await prisma.order.count({ where: { bulkOrderId: bulk.id } })
       if (entered >= bulk.quantity) return res.status(409).json({ error: 'full' })
     }
-    const created = await addRunners(bulk, rows)
+    // Which race they ran. An order with one race needs no answer; one spread
+    // over several takes no more runners for a race than it has prints there.
+    const multi = isMultiRace(bulk)
+    let race = null
+    if (multi) {
+      const line = racesOf(bulk).find(l => l.raceName && l.raceName === String(body.race?.raceName || '') && l.raceYear === Number(body.race?.raceYear))
+      if (!line) return res.status(400).json({ error: 'race' })
+      const entered = await prisma.order.count({ where: { bulkOrderId: bulk.id, bulkDnfAt: null, raceName: line.raceName, raceYear: line.raceYear } })
+      if (entered + rows.length > line.quantity) return res.status(409).json({ error: 'race_full', room: Math.max(0, line.quantity - entered) })
+      race = { raceName: line.raceName, raceYear: line.raceYear }
+    }
+    const created = await addRunners(bulk, rows, race)
     // Who entered what is otherwise invisible: a partner's whole list arrives in one request.
     if (created.length) {
       const via = kind === 'runner' ? 'runner self-serve link' : 'partner intake link'

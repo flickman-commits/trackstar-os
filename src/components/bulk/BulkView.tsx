@@ -10,6 +10,7 @@ import { useArmed } from '@/lib/useArmed'
 import { useAuth } from '@/lib/auth'
 import AssigneePicker, { Avatar, type Teammate } from '@/components/AssigneePicker'
 import { OrderModal, InvoiceCard, ProductionFile, type Billing } from '@/components/bulk/BillingPanels'
+import { CharitySteps } from '@/components/bulk/CharitySteps'
 import StatusPill from '@/components/orders/StatusPill'
 import { RefundModal, RefundsCard } from '@/components/bulk/BulkRefunds'
 import { useRefunds } from '@/lib/bulkRefunds'
@@ -17,7 +18,8 @@ import { useRefunds } from '@/lib/bulkRefunds'
 const API_BASE = import.meta.env.VITE_API_URL || ''
 
 /**
- * Bulk partner orders: a prepaid run of co-branded prints for one race.
+ * Bulk partner orders: a prepaid run of prints for one race, or spread over
+ * several (each race with its own runner list and names-due date).
  *
  * The list is sorted by due date because that is the question Eli has: what
  * is next. The detail is one long page rather than a modal: a readiness
@@ -31,6 +33,9 @@ export interface BulkRunner {
   orderNumber: string
   lineItemIndex: number
   runnerName: string
+  /** The race this runner ran: the order's, or one of several. */
+  raceName?: string | null
+  raceYear?: number | null
   email: string | null
   address: { line1: string; line2: string; city: string; state: string; zip: string; country: string } | null
   addressComplete: boolean
@@ -58,6 +63,8 @@ export interface BulkOrder {
   partnerName: string
   raceName: string
   raceYear: number
+  /** Set once the prints are spread over several races; raceName and raceYear are then the first. */
+  races?: { raceName: string | null; raceYear: number | null; quantity: number }[] | null
   quantity: number
   frameType: string
   productSize: string
@@ -82,6 +89,8 @@ export interface BulkOrder {
   /** Who is buying: a race, a charity team or a company. Null on older orders. */
   partnerType?: 'race' | 'charity' | 'corporate' | null
   events?: string | null
+  /** Onboarding steps ticked by hand (CharitySteps): { key: ISO date }. */
+  steps?: Record<string, string> | null
   /** not_sent / sent / paid (billing.js paymentStatus). */
   paymentStatus?: 'not_sent' | 'sent' | 'paid'
   eventType?: string | null
@@ -229,7 +238,7 @@ export default function BulkView({ onOpenRunner, refreshRunners, onCount, toolba
                   <tr key={b.id} onClick={() => onSelect(b.number)} className="border-t border-border-gray/70 hover:bg-subtle-gray cursor-pointer">
                     <td className="px-4 py-3 font-mono text-[12px] text-off-black/70">{b.number}</td>
                     <td className="px-3 py-3"><div className="font-semibold text-off-black">{b.partnerName}</div>{b.partnerType && <div className="text-[11px] text-off-black/50">{PARTNER_LABEL[b.partnerType]}</div>}</td>
-                    <td className="px-3 py-3 text-off-black/80">{b.raceName} <span className="text-off-black/45">{b.raceYear}</span>{b.eventType && b.eventType !== 'Marathon' && <span className="ml-1.5 text-xs font-medium text-off-black/60">{b.eventType}</span>}</td>
+                    <td className="px-3 py-3 text-off-black/80">{b.raceName} <span className="text-off-black/45">{b.raceYear}</span>{(b.races?.filter(x => x.raceName).length || 0) > 1 && <span className="ml-1.5 text-xs font-medium text-off-black/60">+{b.races!.filter(x => x.raceName).length - 1} more</span>}{b.eventType && b.eventType !== 'Marathon' && <span className="ml-1.5 text-xs font-medium text-off-black/60">{b.eventType}</span>}</td>
                     <td className="px-3 py-3">
                       {b.dueDate ? (
                         <span className={d !== null && d < 0 ? 'text-red-600 font-semibold' : d !== null && d <= 3 ? 'text-amber-700 font-semibold' : 'text-off-black/80'}>
@@ -269,6 +278,8 @@ function BulkDetail({ id, onBack, onOpenRunner, refreshRunners, team, meId }: { 
   const [intakeText, setIntakeText] = useState('')
   const [intakeOpen, setIntakeOpen] = useState(false)
   const [intakeProblems, setIntakeProblems] = useState<string[]>([])
+  // Which of the order's races the pasted runners ran (asked only when there are several).
+  const [intakeRace, setIntakeRace] = useState('')
   const [researching, setResearching] = useState(false)
   const [editing, setEditing] = useState<string | null>(null)
   const [intakeLinkOpen, setIntakeLinkOpen] = useState(false)
@@ -322,8 +333,16 @@ function BulkDetail({ id, onBack, onOpenRunner, refreshRunners, team, meId }: { 
     onBack()
   }
 
+  // The order's races (billing.lines): one, or several with prints still to be decided.
+  const raceLines = (billing?.lines || []).filter(l => l.raceName)
+  const several = raceLines.length > 1
+  const undecided = (billing?.lines || []).filter(l => !l.raceName).reduce((n, l) => n + l.quantity, 0)
+  const raceTitle = several ? `${raceLines.length} races` : b ? `${b.raceName} ${b.raceYear}` : ''
+
   const runIntake = async () => {
-    const out = await act({ action: 'intake', text: intakeText }) as { added: number; skipped: number; problems: string[] } | null
+    const line = raceLines.length > 1 ? raceLines.find(l => `${l.raceName} ${l.raceYear}` === intakeRace) : null
+    if (raceLines.length > 1 && !line) { toast.error('Choose which race these runners ran'); return }
+    const out = await act({ action: 'intake', text: intakeText, ...(line ? { race: { raceName: line.raceName, raceYear: line.raceYear } } : {}) }) as { added: number; skipped: number; problems: string[] } | null
     if (!out) return
     setIntakeProblems(out.problems || [])
     toast.success(`${out.added} added${out.skipped ? `, ${out.skipped} already on the list` : ''}`)
@@ -356,7 +375,7 @@ function BulkDetail({ id, onBack, onOpenRunner, refreshRunners, team, meId }: { 
   const runners = b.runners || []
   const d = daysUntil(b.dueDate)
   const st = STATUS_STYLE[b.status] || STATUS_STYLE.collecting
-  const canResearch = r.paid && runners.length > 0 && r.scraper.ok
+  const canResearch = r.paid && runners.length > 0 && (several || r.scraper.ok)
   const allResearched = runners.length > 0 && runners.every(x => x.researched)
   const collecting = b.status === 'collecting'
   const fulfilling = b.status === 'fulfillment'
@@ -401,11 +420,47 @@ function BulkDetail({ id, onBack, onOpenRunner, refreshRunners, team, meId }: { 
   const standardCard = (
     <div className="bg-white border border-border-gray rounded-md p-4">
       <div className="text-[11px] font-semibold text-off-black/50 uppercase tracking-wider">{b.printKind === 'cobranded' ? 'Co-branded prints' : 'Standard prints'}</div>
-      <div className="text-lg font-bold text-off-black leading-tight mt-0.5">{b.raceName} {b.raceYear}{b.eventType && b.eventType !== 'Marathon' ? ` · ${b.eventType}` : ''}</div>
+      <div className="text-lg font-bold text-off-black leading-tight mt-0.5">{raceTitle}{!several && b.eventType && b.eventType !== 'Marathon' ? ` · ${b.eventType}` : ''}</div>
       <p className="text-xs text-off-black/60 mt-1">Each runner's print renders from {b.printKind === 'cobranded' ? 'the uploaded co-branded file' : 'the race design'} once they are researched. Open a runner to approve their design; an approved print goes straight to Artelo production, no hold.</p>
       <div className="flex flex-wrap items-center gap-1.5 mt-2">
         <span className="inline-flex items-center px-2 py-1 bg-white border border-border-gray rounded text-xs font-semibold text-off-black">{b.productSize}</span>
         <span className="inline-flex items-center px-2 py-1 bg-white border border-border-gray rounded text-xs font-semibold text-off-black">{b.frameType}</span>
+      </div>
+    </div>
+  )
+
+  // An order spread over several races: each with its prints, its date, and when its names are due.
+  const racesCard = (
+    <div className="bg-white border border-border-gray rounded-md">
+      <div className="px-4 py-3 border-b border-border-gray flex items-center justify-between gap-2">
+        <h3 className="text-sm font-semibold uppercase tracking-tight">Races</h3>
+        <span className="text-xs text-off-black/50 tabular-nums">{runners.length} of {b.quantity} prints have a runner</span>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead className="bg-subtle-gray text-[11px] uppercase tracking-wider text-off-black/50">
+            <tr><th className="text-left pl-4 pr-3 py-2 font-semibold">Race</th><th className="text-left px-3 py-2 font-semibold">Race day</th><th className="text-left px-3 py-2 font-semibold">Names due</th><th className="text-right pl-3 pr-4 py-2 font-semibold">Runners</th></tr>
+          </thead>
+          <tbody>
+            {raceLines.map(l => {
+              const late = l.namesDue && l.entered < l.quantity && new Date(l.namesDue).getTime() < Date.now() && l.raceDate && new Date(l.raceDate).getTime() > Date.now()
+              return (
+                <tr key={`${l.raceName} ${l.raceYear}`} className="border-t border-border-gray/70">
+                  <td className="pl-4 pr-3 py-2.5 font-medium text-off-black">{l.raceName} {l.raceYear}{l.events ? <span className="block text-[11px] font-normal text-off-black/45">{l.events}</span> : null}</td>
+                  <td className="px-3 py-2.5 text-xs text-off-black/70 whitespace-nowrap">{l.raceDate ? fmtDate(l.raceDate) : 'Not set'}</td>
+                  <td className={`px-3 py-2.5 text-xs whitespace-nowrap ${late ? 'text-red-600 font-semibold' : 'text-off-black/70'}`}>{l.namesDue ? fmtDate(l.namesDue) : ''}</td>
+                  <td className="pl-3 pr-4 py-2.5 text-right tabular-nums whitespace-nowrap"><span className={l.entered >= l.quantity ? 'text-emerald-700 font-semibold' : 'text-off-black'}>{l.entered}</span><span className="text-off-black/45"> of {l.quantity}</span></td>
+                </tr>
+              )
+            })}
+            {undecided > 0 && (
+              <tr className="border-t border-border-gray/70 bg-subtle-gray/50">
+                <td className="pl-4 pr-3 py-2.5 text-off-black/70" colSpan={3}>To be decided <span className="text-xs text-off-black/45">paid for, not given to a race yet. Edit order to move them to a race.</span></td>
+                <td className="pl-3 pr-4 py-2.5 text-right tabular-nums text-off-black/70">{undecided}</td>
+              </tr>
+            )}
+          </tbody>
+        </table>
       </div>
     </div>
   )
@@ -434,6 +489,12 @@ function BulkDetail({ id, onBack, onOpenRunner, refreshRunners, team, meId }: { 
 
       {intakeOpen && (
         <div className="p-3 md:p-4 border-b border-border-gray bg-subtle-gray space-y-2">
+          {several && (
+            <select value={intakeRace} onChange={e => setIntakeRace(e.target.value)} className={`${inputBase} w-full md:w-auto`} aria-label="Race these runners ran">
+              <option value="">Which race did these runners run?</option>
+              {raceLines.map(l => <option key={`${l.raceName} ${l.raceYear}`} value={`${l.raceName} ${l.raceYear}`}>{l.raceName} {l.raceYear} · {l.entered} of {l.quantity} in</option>)}
+            </select>
+          )}
           <p className="text-xs text-off-black/60">Paste a CSV with a header row (First Name, Last Name, Address, Address 2, City, State, Zip, Country, Email), or one name per line to add addresses later.</p>
           <textarea value={intakeText} onChange={e => setIntakeText(e.target.value)} rows={6} className={`${inputBase} w-full font-mono text-xs`} placeholder={'First Name,Last Name,Address,City,State,Zip\nJane,Doe,1 Main St,Brooklyn,NY,11201'} />
           {intakeProblems.length > 0 && (
@@ -451,6 +512,7 @@ function BulkDetail({ id, onBack, onOpenRunner, refreshRunners, team, meId }: { 
             <thead className="bg-subtle-gray text-[11px] uppercase tracking-wider text-off-black/50">
               <tr>
                 <th className="text-left pl-4 pr-3 py-2.5 font-semibold">Runner</th>
+                {several && <th className="text-left px-3 py-2.5 font-semibold">Race</th>}
                 <th className="text-left px-3 py-2.5 font-semibold">Address</th>
                 {!collecting && <th className="text-left px-3 py-2.5 font-semibold">Research</th>}
                 <th className="text-left px-3 py-2.5 font-semibold">Production</th>
@@ -459,7 +521,7 @@ function BulkDetail({ id, onBack, onOpenRunner, refreshRunners, team, meId }: { 
             </thead>
             <tbody>
               {runners.map(x => (
-                <RunnerRow key={x.id} r={x} compact={collecting}
+                <RunnerRow key={x.id} r={x} compact={collecting} showRace={several}
                   onHold={() => act({ action: 'hold-runner', orderNumber: x.orderNumber }, `${x.runnerName} held`)}
                   onSendNow={() => act({ action: 'send-runner', orderNumber: x.orderNumber }, `${x.runnerName} queued to send now`)} editing={editing === x.orderNumber} removeArmed={isArmed(`remove:${x.orderNumber}`)}
                   onEdit={() => setEditing(editing === x.orderNumber ? null : x.orderNumber)}
@@ -527,7 +589,7 @@ function BulkDetail({ id, onBack, onOpenRunner, refreshRunners, team, meId }: { 
         <div className="bg-subtle-gray border border-border-gray rounded-md p-3">
           <div className="text-[10px] font-semibold text-off-black/40 uppercase tracking-wider mb-0.5">Order Details</div>
           <h3 className="text-lg font-bold text-off-black leading-tight">
-            {b.raceName}{' '}<span className="inline-flex items-center px-2 py-0.5 border rounded text-xs font-semibold align-middle bg-white border-border-gray text-off-black">{b.raceYear}</span>
+            {several ? raceTitle : <>{b.raceName}{' '}<span className="inline-flex items-center px-2 py-0.5 border rounded text-xs font-semibold align-middle bg-white border-border-gray text-off-black">{b.raceYear}</span></>}
           </h3>
           <div className="text-xs text-off-black/55 mt-0.5 font-mono">{b.number}</div>
           <div className="flex flex-wrap items-center gap-1.5 mt-2">
@@ -535,13 +597,14 @@ function BulkDetail({ id, onBack, onOpenRunner, refreshRunners, team, meId }: { 
             <span className="inline-flex items-center px-2 py-1 bg-white border border-border-gray rounded text-xs font-semibold text-off-black">{b.productSize}</span>
             <span className="inline-flex items-center px-2 py-1 bg-white border border-border-gray rounded text-xs font-semibold text-off-black">{b.frameType}</span>
             <span className="inline-flex items-center px-2 py-1 bg-white border border-border-gray rounded text-xs font-semibold text-off-black">{b.printKind === 'standard' ? 'Standard' : 'Co-branded'}</span>
+            {billing?.tier && <span className="inline-flex items-center px-2 py-1 bg-white border border-border-gray rounded text-xs font-semibold text-off-black">Tier {billing.tier.tier}</span>}
             {b.partnerType && <span className="inline-flex items-center px-2 py-1 bg-white border border-border-gray rounded text-xs font-semibold text-off-black">{PARTNER_LABEL[b.partnerType]}</span>}
           </div>
-          {b.events && <div className="text-xs text-off-black/60 mt-2">Events: {b.events}</div>}
+          {!several && b.events && <div className="text-xs text-off-black/60 mt-2">Events: {b.events}</div>}
           <div className="mt-3 pt-2 border-t border-border-gray">
             <div className="text-[11px] text-off-black/50">Fulfillment date</div>
             <div className={`text-sm font-bold ${d !== null && d < 0 ? 'text-red-600' : d !== null && d <= 3 ? 'text-amber-700' : 'text-off-black'}`}>{b.dueDate ? fmtDate(b.dueDate) : 'Not set'}{d !== null && d < 0 ? ` · ${-d}d late` : ''}</div>
-            {b.raceDate && <div className="text-[11px] text-off-black/45">Race day {fmtDate(b.raceDate)}</div>}
+            {b.raceDate && <div className="text-[11px] text-off-black/45">{several ? 'First race' : 'Race day'} {fmtDate(b.raceDate)}</div>}
           </div>
         </div>
 
@@ -603,6 +666,8 @@ function BulkDetail({ id, onBack, onOpenRunner, refreshRunners, team, meId }: { 
             <ProductionFile order={billing} onChanged={load} />
           </div>
         )}
+        {b.partnerType === 'charity' && billing && <CharitySteps order={b} billing={billing} intakeLink={intakeLink} runnerLink={runnerLink} onStep={(key, done) => act({ action: 'step', key, done })} />}
+        {(several || undecided > 0) && racesCard}
         {/* Paid and still collecting names: send whoever is ready in batches meanwhile. */}
         {collecting && <>{r.paid && runners.length > 0 && arteloCard}{intakeCard}{runnersCard}</>}
         {fulfilling && <>{arteloCard}{productionCard}{runnersCard}{intakeCard}</>}
@@ -635,8 +700,8 @@ function printBadge(r: BulkRunner) {
  * is where the render, the bib and time, and the Artelo link live; Edit and
  * Remove stay at the end for fixing the list itself.
  */
-function RunnerRow({ r, compact, editing, removeArmed, onEdit, onSave, onRemove, onOpen, onHold, onSendNow }: {
-  r: BulkRunner; compact?: boolean; editing: boolean; removeArmed?: boolean
+function RunnerRow({ r, compact, showRace, editing, removeArmed, onEdit, onSave, onRemove, onOpen, onHold, onSendNow }: {
+  r: BulkRunner; compact?: boolean; showRace?: boolean; editing: boolean; removeArmed?: boolean
   onHold: () => void; onSendNow: () => void
   onEdit: () => void; onSave: (fields: { runnerName?: string; address?: BulkRunner['address'] }) => Promise<void>; onRemove: () => void; onOpen: () => void
 }) {
@@ -664,6 +729,7 @@ function RunnerRow({ r, compact, editing, removeArmed, onEdit, onSave, onRemove,
     <>
       <tr onClick={onOpen} className="border-t border-border-gray/70 hover:bg-subtle-gray/60 cursor-pointer">
         <td className="pl-4 pr-3 py-3 font-medium text-off-black">{r.runnerName}</td>
+        {showRace && <td className="px-3 py-3 text-xs text-off-black/70 whitespace-nowrap">{r.raceName} {r.raceYear}</td>}
         <td className="px-3 py-3 text-xs text-off-black/70 max-w-[300px] truncate">{r.addressComplete ? `${r.address!.line1}, ${r.address!.city} ${r.address!.state} ${r.address!.zip}` : <span className="text-amber-700 font-semibold">Missing</span>}</td>
         {!compact && <td className="px-3 py-3"><span className={`${pillCls} ${badge.c}`}>{badge.t}</span></td>}
         <td className="px-3 py-3">{production}</td>
@@ -674,7 +740,7 @@ function RunnerRow({ r, compact, editing, removeArmed, onEdit, onSave, onRemove,
       </tr>
       {editing && (
         <tr className="bg-subtle-gray/60">
-          <td colSpan={compact ? 4 : 5} className="px-3 py-3">
+          <td colSpan={(compact ? 4 : 5) + (showRace ? 1 : 0)} className="px-3 py-3">
             <div className="grid grid-cols-2 md:grid-cols-6 gap-2">
               <input value={name} onChange={e => setName(e.target.value)} placeholder="Runner name" className={`${inputBase} col-span-2`} />
               <input value={a.line1} onChange={e => setA({ ...a, line1: e.target.value })} placeholder="Address" className={`${inputBase} col-span-2`} />

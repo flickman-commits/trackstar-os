@@ -30,11 +30,12 @@ export function eventFilesNeeded({ raceName, events }, runnerEvents = [], upload
 }
 
 /** A run's files with each one's check. */
-export async function eventFiles(run) {
+export async function eventFiles(run, { byRace = false } = {}) {
   const base = templateKey(run.raceName, run.number)
   const [rows, runners] = await Promise.all([
     prisma.printTemplate.findMany({ where: { OR: [{ key: base }, { key: { startsWith: `${base} / ` } }] }, select: { key: true, enabled: true, fileVersion: true, lastCheckAt: true, lastCheckOk: true, lastCheckReport: true } }),
-    prisma.order.findMany({ where: { bulkOrderId: run.id, bulkDnfAt: null }, select: { runnerResearch: { where: { researchStatus: 'found' }, select: { eventType: true }, take: 1, orderBy: { id: 'desc' } } } }),
+    // An order spread over several races: this race's runners only.
+    prisma.order.findMany({ where: { bulkOrderId: run.id, bulkDnfAt: null, ...(byRace ? { raceName: run.raceName, raceYear: run.raceYear } : {}) }, select: { runnerResearch: { where: { researchStatus: 'found' }, select: { eventType: true }, take: 1, orderBy: { id: 'desc' } } } }),
   ])
   const eventOf = key => (key === base ? null : key.slice(base.length + 3))
   const ran = runners.map(r => r.runnerResearch[0]?.eventType).filter(Boolean)
