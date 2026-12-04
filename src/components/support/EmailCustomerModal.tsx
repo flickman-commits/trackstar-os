@@ -39,8 +39,8 @@ export const NO_PERSONALIZATION = 'No personalization'
 
 const ASK = '[what we need]'
 // Each chip writes the whole email for that one ask; picking another replaces it.
-type Pick = 'details' | 'bib' | 'name' | 'time' | 'race' | 'mockup' | 'address' | 'photo' | 'hof'
-const ASKS: { id: Exclude<Pick, 'details' | 'mockup' | 'address' | 'photo' | 'hof'>; label: string; text: string }[] = [
+type Pick = 'details' | 'noresults' | 'bib' | 'name' | 'time' | 'race' | 'mockup' | 'address' | 'photo' | 'hof'
+const ASKS: { id: Exclude<Pick, 'details' | 'noresults' | 'mockup' | 'address' | 'photo' | 'hof'>; label: string; text: string }[] = [
   { id: 'bib', label: 'Bib number', text: 'The bib number (it\'s on the race app or confirmation email)' },
   { id: 'name', label: 'Last name', text: 'The full name they registered under, exactly as it shows in the results' },
   { id: 'time', label: 'Finish time', text: 'The official finish time' },
@@ -111,6 +111,18 @@ We'll get it made as soon as we hear back.
 
 ${bye}`
   }
+  // No results online for this race (Matt, 2026-12-04): ask for the bib and the time together.
+  // We work the pace out ourselves, so it is never asked for.
+  if (pick === 'noresults') return `${hi}
+
+We're working on ${forWhat}, and we weren't able to find the ${o.raceYear ? `${o.raceYear} ` : ''}results online. Could you reply with the runner's:
+
+**• The bib number**
+**• The time they finished in**
+
+We'll get it made as soon as we hear back.
+
+${bye}`
   // The photo they uploaded is too small or blurry to print well (Eli, 2026-11-15).
   // Three days to send a better one, then it prints with the photo we have.
   if (pick === 'photo') return `${hi}
@@ -256,6 +268,8 @@ export default function EmailCustomerModal({ order, repName, onClose, preset }: 
             <div className="flex flex-wrap items-center gap-2">
               <button onClick={() => choose('details')} className={modalChip(pick === 'details')}
                 title={`The order came with no personalization: ask for the runner, bib${order.raceYear ? '' : ', year'}${order.photoMissing ? ' and the photo they paid for' : ''} in one email`}>Missing details</button>
+              <button onClick={() => choose('noresults')} className={modalChip(pick === 'noresults')}
+                title="We could not find their results online: ask for the bib number and finish time in one email (we work out the pace)">No results found</button>
               {ASKS.map(a => (
                 <button key={a.id} onClick={() => choose(a.id)} className={modalChip(pick === a.id)}>{a.label}</button>
               ))}
@@ -268,7 +282,7 @@ export default function EmailCustomerModal({ order, repName, onClose, preset }: 
               <button onClick={() => choose('hof')} className={modalChip(pick === 'hof')}
                 title="They made the Trackstar Hall of Fame: a $50 gift card and a note from Matt">Hall of Fame</button>
             </div>
-            {['details' as Pick, ...ASKS.map(a => a.id), 'mockup' as Pick, 'address' as Pick, 'photo' as Pick, 'hof' as Pick].some(id => isArmed(`replace:${id}`)) && <p className="mt-2 text-amber-700">Click it again to replace what you wrote with the template.</p>}
+            {['details' as Pick, 'noresults' as Pick, ...ASKS.map(a => a.id), 'mockup' as Pick, 'address' as Pick, 'photo' as Pick, 'hof' as Pick].some(id => isArmed(`replace:${id}`)) && <p className="mt-2 text-amber-700">Click it again to replace what you wrote with the template.</p>}
           </div>
           <input ref={fileInput} type="file" accept="image/png,image/jpeg,image/webp,application/pdf" className="hidden" onChange={e => attachOwn(e.target.files?.[0])} />
           {pick === 'hof' && (
