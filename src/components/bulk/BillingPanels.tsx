@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react'
-import { Loader2, Upload, Download, X, Copy, AlertTriangle, ExternalLink, Send, Receipt, Flag, HeartHandshake, Building2 } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Loader2, Upload, Download, X, Copy, AlertTriangle, ExternalLink, Send, Receipt, Flag, HeartHandshake, Building2, Check, ChevronLeft, Plus } from 'lucide-react'
 import { toast } from 'sonner'
 import { apiFetch } from '@/lib/api'
 import PrintPicker, { type PrintOption } from '@/components/PrintPicker'
-import { btnPrimary, btnSecondary, btnGhost, inputBase, fieldLabel } from '@/lib/ui'
+import { btnPrimary, btnSecondary, btnGhost, inputBase } from '@/lib/ui'
 import { useArmed } from '@/lib/useArmed'
 import { putUpload } from '../../lib/putUpload'
 
@@ -21,7 +21,6 @@ const blankAddress = (): Address => ({ company: '', name: '', address1: '', addr
 /** A race on the order, or (tbd) prints the buyer has not given to a race yet. */
 type Line = { raceName: string; raceYear: string; eventNote: string; quantity: string; tbd?: boolean }
 /** Race, year, quantity, events, remove: the columns of a line, header and rows alike. */
-const LINE_GRID = 'grid grid-cols-[minmax(0,1.4fr)_76px_72px_minmax(0,1fr)_32px] gap-2'
 export type CharityTier = { from: number; tier: number; name: string; discountPercent: number; cobranded: boolean; cobrandedFrom: number; samples: number; invoiceDays?: number }
 type CatalogPrint = PrintOption & { race: string }
 export type PartnerType = 'race' | 'charity' | 'corporate'
@@ -127,6 +126,7 @@ export function OrderModal({ order, onClose, onCreated }: { order?: Billing; onC
   // Start from an earlier order's details (same organization ordering again).
   const [past, setPast] = useState<PastDetails[]>([])
   useEffect(() => { if (!order) apiFetch(`${API_BASE}/api/bulk/billing?past=1`).then(r => r.json()).then(d => setPast(d.past || [])).catch(() => {}) }, [order])
+  const pastShown = past.filter(p => !p.partnerType || p.partnerType === ptype)
   const applyPast = (p: PastDetails) => {
     setF(v => ({
       ...v, partnerName: p.partnerName, contactName: p.contactName || '', contactEmail: p.contactEmail || '', contactPhone: p.contactPhone || '',
@@ -161,10 +161,65 @@ export function OrderModal({ order, onClose, onCreated }: { order?: Billing; onC
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ptype])
 
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (lines.some(l => !l.tbd && !l.raceName.trim())) { toast.error(newRace ? 'Type the race name' : 'Choose the race on every line'); return }
-    if (locked && order && units !== order.quantity) { toast.error(`The invoice is for ${order.quantity} prints and these add up to ${units}. Move prints between races; the total stays.`); return }
+  // ── The form, a page at a time, like the store's: one question per page, Continue, then a review ──
+  type StepKey = 'who' | 'org' | 'races' | 'print' | 'ship' | 'price' | 'review'
+  const STEP_LABEL: Record<StepKey, string> = { who: 'Buyer', org: 'Contact', races: 'Races', print: 'Print', ship: 'Shipping', price: 'Price', review: 'Review' }
+  const steps: StepKey[] = (['who', 'org', 'races', 'print', 'ship', 'price', 'review'] as StepKey[]).filter(k => k !== 'price' || canInvoice)
+  // Editing opens on the review, where each section has its own Change.
+  const [step, setStep] = useState<StepKey>(order ? 'review' : 'who')
+  const [fromReview, setFromReview] = useState(Boolean(order))
+  const [problem, setProblem] = useState<string | null>(null)
+  const go = (k: StepKey) => { setProblem(null); setStep(k); bodyRef.current?.scrollTo({ top: 0 }) }
+  const bodyRef = useRef<HTMLDivElement>(null)
+  const at = steps.indexOf(step)
+  // After the invoice is out, only the races (prints moved between them), the ship date and the notes change.
+  const editable = (k: StepKey) => !locked || k === 'races'
+
+  const emailOk = (v: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.trim())
+  const addrOk = (a: Address) => Boolean(a.address1.trim() && a.city.trim() && a.zip.trim())
+  const addrStarted = (a: Address) => Boolean(a.address1.trim() || a.city.trim() || a.zip.trim() || a.province.trim())
+  /** What is still missing on a page, in words, or null when it can move on. */
+  const check = (k: StepKey): string | null => {
+    if (k === 'who' && !ptype) return 'Pick who the order is for.'
+    if (k === 'org') {
+      if (!f.partnerName.trim()) return `Type the ${pt?.org.toLowerCase() || 'organization'}'s name.`
+      if (!f.contactName.trim()) return 'Type the name of the person you are talking to.'
+      if (!emailOk(f.contactEmail)) return 'Type their email. The invoice goes to it.'
+      if (addrStarted(billing) && !addrOk(billing)) return 'Finish the billing address (street, city and ZIP), or clear it and add it later.'
+    }
+    if (k === 'races') {
+      if (newRace && !lines[0]?.raceName.trim()) return 'Type the race name, the way the race writes it.'
+      const missingRace = lines.findIndex(l => !l.tbd && !l.raceName.trim())
+      if (missingRace >= 0) return lines.length > 1 ? `Choose the race on line ${missingRace + 1}.` : 'Choose the race.'
+      if (lines.some(l => !l.tbd && !/^\d{4}$/.test(l.raceYear))) return 'Every race needs its year.'
+      if (lines.some(l => !(parseInt(l.quantity, 10) > 0))) return 'Every line needs how many prints.'
+      if (locked && order && units !== order.quantity) return `The invoice is for ${order.quantity} prints and these add up to ${units}. Move prints between races; the total stays the same.`
+    }
+    if (k === 'ship' && f.shipping === 'organization' && !addrOk(shipTo)) return 'Type the address everything ships to (street, city and ZIP).'
+    if (k === 'price') {
+      if (f.discountKind === 'percent' && !(Number(f.discountPercent) > 0 && Number(f.discountPercent) <= 100)) return 'Type the percent off.'
+      if (f.discountKind === 'price' && !(Number(f.unitPriceDollars) > 0)) return 'Type the price per print.'
+      if (f.discountKind === 'price' && !f.discountNote.trim()) return 'Say where this price comes from (the quote and when) in the note.'
+      if (f.discountKind === 'amount' && !(Number(f.discountDollars) > 0)) return 'Type the dollars off.'
+    }
+    return null
+  }
+  const next = () => {
+    const p = check(step)
+    if (p) { setProblem(p); return }
+    if (fromReview) { go('review'); return }
+    go(steps[at + 1])
+  }
+  const back = () => { if (fromReview && step !== 'review') { go('review'); return } if (at > 0) go(steps[at - 1]); else onClose() }
+  const change = (k: StepKey) => { setFromReview(true); go(k) }
+  // Pick who it is for, and on a new order move straight on.
+  const pickType = (k: PartnerType) => { setPtype(k); setNewRace(false); setDesignId(''); if (!order && !fromReview) { setProblem(null); setStep('org') } }
+
+  const save = async () => {
+    for (const k of steps.filter(x => x !== 'review' && editable(x))) {
+      const p = check(k)
+      if (p) { setFromReview(true); go(k); setProblem(p); return }
+    }
     const sentLines = lines.map(l => l.tbd ? { tbd: true, quantity: l.quantity } : { raceName: l.raceName, raceYear: l.raceYear, quantity: l.quantity, eventNote: l.eventNote })
     setBusy(true)
     try {
@@ -173,197 +228,241 @@ export function OrderModal({ order, onClose, onCreated }: { order?: Billing; onC
         ...(ptype ? { partnerType: ptype } : {}),
         ...(!order && ptype === 'race' && newRace ? { newDesign: true, printKind: 'standard', partnerOrderId: designId || undefined } : {}),
         discountKind: f.discountKind || null,
-        billingAddress: { ...billing, company: billing.company || f.partnerName, name: f.contactName },
+        billingAddress: addrStarted(billing) ? { ...billing, company: billing.company || f.partnerName, name: f.contactName } : null,
         shipToAddress: f.shipping === 'organization' ? { ...shipTo, company: f.partnerName, name: f.contactName } : null,
         ...(locked ? (JSON.stringify(lines) !== linesAtOpen ? { lines: sentLines } : {}) : { lines: sentLines, productSize: size, frameType: frame }),
         ...(due ? { fulfillmentDate: due } : {}),
       })
       if (order) { toast.success(order.shopifyDraftId && !locked ? 'Saved. Update the invoice so it matches.' : 'Saved'); onCreated(out.order); return }
-      toast.success(!order && ptype === 'race' && newRace ? `${out.order.number} created. Its design is in Partners` : `${out.order.number} created`)
+      toast.success(ptype === 'race' && newRace ? `${out.order.number} created. Its design is in Partners` : `${out.order.number} created`)
       onCreated(out.order)
-    } catch (err) { toast.error((err as Error).message) } finally { setBusy(false) }
+    } catch (err) { setProblem((err as Error).message) } finally { setBusy(false) }
   }
 
-  const label = (t: string) => <span className={fieldLabel}>{t}</span>
-  // First step of a new order: who is buying.
-  if (!order && !ptype) {
-    return (
-      <div className="fixed inset-0 z-50 bg-off-black/60 flex items-center justify-center p-4" onClick={onClose}>
-        <div onClick={e => e.stopPropagation()} className="bg-white rounded-lg shadow-xl w-full max-w-3xl p-6 space-y-4">
-          <div className="flex items-center justify-between"><h3 className="text-base font-semibold">New bulk order</h3><button type="button" onClick={onClose} className={btnGhost}><X className="w-4 h-4" /></button></div>
-          <p className="text-sm text-off-black/60">Who is it for?</p>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            {PARTNER_TYPES.map(t => (
-              <button key={t.key} type="button" onClick={() => setPtype(t.key)} className="text-left rounded-md border border-border-gray hover:border-[#4600D6] hover:bg-[#4600D6]/[0.04] px-4 py-4 transition-colors">
-                <t.icon className="w-5 h-5 text-[#4600D6]" />
-                <div className="mt-2 text-sm font-semibold text-off-black">{t.label}</div>
-                <div className="mt-0.5 text-xs text-off-black/55">{t.line}</div>
-              </button>
-            ))}
-          </div>
-        </div>
+  // ── Pieces ──
+  const big = `${inputBase} w-full text-base py-2.5`
+  const title = (t: string, sub?: string) => <div className="mb-5"><h2 className="text-2xl font-bold text-off-black leading-tight tracking-tight">{t}</h2>{sub && <p className="text-sm text-off-black/60 mt-1">{sub}</p>}</div>
+  const fieldName = (t: string, hint?: string) => <span className="block text-sm font-semibold text-off-black mb-1.5">{t}{hint && <span className="font-normal text-off-black/45"> {hint}</span>}</span>
+  const choice = (on: boolean, onPick: () => void, head: string, line: string, key: string) => (
+    <button key={key} type="button" onClick={onPick} aria-pressed={on} className={`text-left rounded-lg border-2 px-4 py-3 transition-colors ${on ? 'border-[#4600D6] bg-[#4600D6]/[0.04]' : 'border-border-gray hover:border-off-black/30'}`}>
+      <span className="flex items-center justify-between gap-2"><span className="text-base font-semibold text-off-black">{head}</span>{on && <Check className="w-4 h-4 text-[#4600D6]" />}</span>
+      <span className="block text-sm text-off-black/55 mt-0.5">{line}</span>
+    </button>
+  )
+  const tierCard = tier && (
+    <div className="rounded-lg border border-[#4600D6]/30 bg-[#4600D6]/[0.04] px-4 py-3">
+      <div className="text-sm font-semibold text-off-black">Tier {tier.tier}: {tier.name}, {tier.discountPercent}% off</div>
+      <div className="text-sm text-off-black/60 mt-0.5">
+        {tier.tier === 3 ? `Under ${tier.cobrandedFrom} prints: our standard print, no logo. The invoice is good for ${tier.invoiceDays} days.` : tier.tier === 2 ? `Their logo on our race design. ${tier.from + 70} prints or more gets a fully custom design at 25%.` : 'A new design made from their brief.'}
       </div>
-    )
-  }
-  const pastShown = past.filter(p => !p.partnerType || p.partnerType === ptype)
-  return (
-    <div className="fixed inset-0 z-50 bg-off-black/60 flex items-center justify-center p-4" onClick={onClose}>
-      <form onSubmit={submit} onClick={e => e.stopPropagation()} className="bg-white rounded-lg shadow-xl w-full max-w-5xl max-h-full overflow-y-auto p-6 space-y-4">
-        <div className="flex items-center justify-between"><h3 className="text-base font-semibold">{order ? `Edit ${order.number}` : 'New bulk order'}{pt && <span className="font-normal text-off-black/55"> · {pt.label}</span>}{!order && <button type="button" onClick={() => { setPtype(null); setNewRace(false); setDesignId('') }} className="ml-2 text-xs font-normal text-[#4600D6] hover:underline">Change</button>}</h3><button type="button" onClick={onClose} className={btnGhost}><X className="w-4 h-4" /></button></div>
+    </div>
+  )
+  const frameName = frameLabel(opts.frameLabels, frame)
+  const raceRows = lines.filter(l => l.tbd || l.raceName)
+  const discountText = f.discountKind === 'percent' ? `${f.discountPercent}% off` : f.discountKind === 'price' ? `$${f.unitPriceDollars} a print` : f.discountKind === 'amount' ? `$${f.discountDollars} off the order` : 'No discount'
+  const addrText = (a: Address) => [a.address1, a.address2, [a.city, a.province].filter(Boolean).join(', '), a.zip].filter(Boolean).join(', ')
 
-        {!order && pastShown.length > 0 && (
-          <label className="block">{label('Start from an earlier bulk order (optional)')}
-            <select defaultValue="" onChange={e => { const p = pastShown[Number(e.target.value)]; if (p) applyPast(p) }} className={`${inputBase} w-full`}>
-              <option value="">New organization</option>
-              {pastShown.map((p, i) => <option key={i} value={i}>{p.partnerName}{p.contactName ? ` · ${p.contactName}` : ''}</option>)}
-            </select>
-          </label>
-        )}
-        {order && !locked && (
-          <div>{label('Who it is for')}
-            <div className="flex flex-wrap gap-1.5">
-              {PARTNER_TYPES.map(t => (
-                <button key={t.key} type="button" onClick={() => setPtype(t.key)} className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium ${ptype === t.key ? 'border-[#4600D6] text-[#4600D6] bg-[#4600D6]/[0.04]' : 'border-border-gray text-off-black/70'}`}><t.icon className="w-3.5 h-3.5" />{t.label}</button>
-              ))}
-            </div>
-          </div>
-        )}
-        {locked && <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-3 py-2">The invoice has gone out, so the price stands. You can still move prints between races (the total stays {order?.quantity}), and change the ship date and the notes.</p>}
-
-        {!locked && <>
-        {/* Who */}
-        <div className="grid grid-cols-2 gap-2">
-          <label className="col-span-2 block">{label(pt?.org || 'Organization')}<input required value={f.partnerName} onChange={set('partnerName')} placeholder={pt?.orgPlaceholder || 'American Heart Association, Philadelphia'} className={`${inputBase} w-full`} /></label>
-          <label className="block">{label('Contact')}<input value={f.contactName} onChange={set('contactName')} placeholder="Miles McCaskey" className={`${inputBase} w-full`} /></label>
-          <label className="block">{label('Contact email (invoice goes here)')}<input type="email" value={f.contactEmail} onChange={set('contactEmail')} className={`${inputBase} w-full`} /></label>
-          <div className="col-span-2">{label(f.shipping === 'organization' ? 'Billing address' : 'Billing address (Shopify charges sales tax from it)')}<AddressFields value={billing} onChange={setBilling} /></div>
+  const page = (() => {
+    switch (step) {
+      case 'who': return <>
+        {title('Who is the order for?')}
+        <div className="grid gap-3">
+          {PARTNER_TYPES.map(t => (
+            <button key={t.key} type="button" onClick={() => pickType(t.key)} aria-pressed={ptype === t.key} className={`flex items-start gap-3 text-left rounded-lg border-2 px-4 py-4 transition-colors ${ptype === t.key ? 'border-[#4600D6] bg-[#4600D6]/[0.04]' : 'border-border-gray hover:border-off-black/30'}`}>
+              <t.icon className="w-5 h-5 text-[#4600D6] mt-0.5 shrink-0" />
+              <span><span className="block text-base font-semibold text-off-black">{t.label}</span><span className="block text-sm text-off-black/55 mt-0.5">{t.line}</span></span>
+            </button>
+          ))}
         </div>
-
-        {/* What. A race with no design yet: the designer makes it in Partners, so there is nothing to choose. */}
-        {newRace ? (
-          <div className="rounded-md border border-[#4600D6]/30 bg-[#4600D6]/[0.04] px-3 py-2.5 text-sm">
-            <div className="font-semibold">New design</div>
-            <div className="text-xs text-off-black/60 mt-0.5">We make their race design first. {designId ? 'This order joins the design already in Partners' : 'Creating the order opens a design order in Partners'}; prints wait until the design is approved. The invoice prices each print like our standard print in that size and frame.</div>
-            {designs.length > 0 && (
-              <label className="block mt-2 max-w-md">{label('Design')}
-                <select value={designId} onChange={e => setDesignId(e.target.value)} className={`${inputBase} w-full`}>
+      </>
+      case 'org': return <>
+        {title(`Who are you talking to?`, 'The invoice goes to this person.')}
+        <div className="space-y-4">
+          {!order && pastShown.length > 0 && (
+            <label className="block">{fieldName('Ordered before?', '(fills this page in)')}
+              <select defaultValue="" onChange={e => { const p = pastShown[Number(e.target.value)]; if (p) applyPast(p) }} className={big}>
+                <option value="">No, a new {pt?.key === 'charity' ? 'charity' : pt?.key === 'race' ? 'race' : 'organization'}</option>
+                {pastShown.map((p, i) => <option key={i} value={i}>{p.partnerName}{p.contactName ? ` · ${p.contactName}` : ''}</option>)}
+              </select>
+            </label>
+          )}
+          <label className="block">{fieldName(pt?.org || 'Organization')}<input autoFocus value={f.partnerName} onChange={set('partnerName')} placeholder={pt?.orgPlaceholder || 'American Heart Association, Philadelphia'} className={big} /></label>
+          <div className="grid sm:grid-cols-2 gap-3">
+            <label className="block">{fieldName('Their name')}<input value={f.contactName} onChange={set('contactName')} placeholder="Miles McCaskey" className={big} autoComplete="off" /></label>
+            <label className="block">{fieldName('Their email')}<input type="email" value={f.contactEmail} onChange={set('contactEmail')} placeholder="miles@charity.org" className={big} autoComplete="off" /></label>
+          </div>
+          <div>
+            {fieldName('Billing address', '(you can add it later)')}
+            <AddressFields value={billing} onChange={setBilling} />
+            <p className="text-xs text-off-black/50 mt-1.5">The invoice can't be built without it: Shopify charges sales tax from it. Don't have it yet? Leave it blank; the "few things needed" email asks for it.</p>
+          </div>
+        </div>
+      </>
+      case 'races': return <>
+        {title(locked ? 'Move prints between races' : 'Which races, and how many prints?', locked ? `The invoice is for ${order?.quantity} prints, so the total stays the same.` : 'Add a line for each race. Prints they have not given to a race yet go in "to be decided".')}
+        <div className="space-y-3">
+          {lines.map((l, i) => (
+            <div key={i} className="rounded-lg border border-border-gray p-3">
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-sm font-semibold text-off-black">{l.tbd ? 'To be decided' : lines.filter(x => !x.tbd).length > 1 ? `Race ${i + 1}` : 'Race'}</span>
+                {lines.length > 1 && <button type="button" onClick={() => setLines(ls => ls.filter((_, j) => j !== i))} className="text-xs text-off-black/50 hover:text-red-600">Remove</button>}
+              </div>
+              {l.tbd ? (
+                <div className="flex items-center gap-3">
+                  <input value={l.quantity} onChange={e => setLine(i, 'quantity', e.target.value.replace(/\D/g, ''))} placeholder="0" inputMode="numeric" className={`${big} max-w-[120px]`} aria-label="Prints to be decided" />
+                  <span className="text-sm text-off-black/60">prints, paid for now and given to a race later</span>
+                </div>
+              ) : (
+                <div className="grid grid-cols-[minmax(0,1fr)_90px_100px] gap-2 items-end">
+                  <label className="block min-w-0">{fieldName('Race')}
+                    {newRace
+                      ? <input value={l.raceName} onChange={e => setLine(i, 'raceName', e.target.value.slice(0, 120))} placeholder="As the race writes it" className={big} aria-label="Race name" autoFocus />
+                      : <PrintPicker<CatalogPrint> value={catalog?.find(c => c.race === l.raceName)?.title || null} options={catalog} placeholder={l.raceName || 'Choose the race'} onChange={c => setLine(i, 'raceName', c.race)} />}
+                  </label>
+                  <label className="block">{fieldName('Year')}<input value={l.raceYear} onChange={e => setLine(i, 'raceYear', e.target.value.replace(/\D/g, '').slice(0, 4))} inputMode="numeric" className={big} /></label>
+                  <label className="block">{fieldName('Prints')}<input value={l.quantity} onChange={e => setLine(i, 'quantity', e.target.value.replace(/\D/g, ''))} placeholder="0" inputMode="numeric" className={big} /></label>
+                  <label className="col-span-3 block">{fieldName('Distances sold', '(optional, a note for us)')}<input value={l.eventNote} onChange={e => setLine(i, 'eventNote', e.target.value)} placeholder="Full 5, Half 5" className={`${inputBase} w-full`} /></label>
+                </div>
+              )}
+            </div>
+          ))}
+          {!newRace && (
+            <div className="flex flex-wrap gap-2">
+              <button type="button" onClick={() => setLines(ls => { const named = ls.filter(l => !l.tbd); return [...named, blankLine(named[named.length - 1]), ...ls.filter(l => l.tbd)] })} className={btnSecondary}><Plus className="w-4 h-4" />Add another race</button>
+              {!hasTbd && <button type="button" onClick={() => setLines(ls => [...ls, { raceName: '', raceYear: '', eventNote: '', quantity: '', tbd: true }])} className={btnSecondary}><Plus className="w-4 h-4" />Prints for a race to be decided</button>}
+            </div>
+          )}
+          {!order && ptype === 'race' && lines.length === 1 && (
+            <button type="button" onClick={() => { setNewRace(v => !v); setDesignId(''); setLines(ls => ls.map(l => ({ ...l, raceName: '' }))) }} className="text-sm text-[#4600D6] hover:underline">
+              {newRace ? 'Pick from our races instead' : 'Their race is not in the list (we need to design it)'}
+            </button>
+          )}
+          {newRace && (
+            <div className="rounded-lg border border-[#4600D6]/30 bg-[#4600D6]/[0.04] px-4 py-3 text-sm">
+              <div className="font-semibold">We design their race first</div>
+              <div className="text-off-black/60 mt-0.5">{designId ? 'This order joins the design already in Partners' : 'Creating the order opens a design order in Partners'}; prints wait until the design is approved.</div>
+              {designs.length > 0 && (
+                <select value={designId} onChange={e => setDesignId(e.target.value)} className={`${big} mt-2`}>
                   <option value="">Start a new design order</option>
                   {designs.map(d => <option key={d.id} value={d.id}>Already in Partners: {d.raceName} {d.raceYear}</option>)}
                 </select>
-              </label>
-            )}
-          </div>
-        ) : <div>
-          {label('Prints')}
-          <div className="grid grid-cols-2 gap-2">
-            {(['standard', 'cobranded'] as const).map(k => (
-              <label key={k} className={`flex items-start gap-2 rounded-md border px-3 py-2 cursor-pointer ${f.printKind === k ? 'border-[#4600D6] bg-[#4600D6]/[0.04]' : 'border-border-gray'}`}>
-                <input type="radio" name="printKind" checked={f.printKind === k} onChange={() => setF(v => ({ ...v, printKind: k }))} className="mt-1 accent-[#4600D6]" />
-                <span className="text-sm"><span className="font-semibold">{k === 'standard' ? 'Standard' : 'Co-branded'}</span><span className="block text-xs text-off-black/55">{k === 'standard' ? 'Our race design, rendered automatically' : tier && !tier.cobranded ? `Starts at ${tier.cobrandedFrom} prints for a charity` : 'Their logo or design, made by the designer'}</span></span>
-              </label>
-            ))}
-          </div>
-        </div>}
-
-        </>}
-
-        {/* The races: one, or the order's prints spread over several. Some can wait to be given to a race. */}
-        <div>
-          <div className="flex items-center justify-between">{label(`${lines.length > 1 ? 'Races' : 'Race'} · ${units} print${units === 1 ? '' : 's'}${locked && order ? ` of ${order.quantity}` : ''}`)}
-            {!order && ptype === 'race' && lines.length === 1 && (
-              <button type="button" onClick={() => { setNewRace(v => !v); setDesignId(''); setLines(ls => ls.map(l => ({ ...l, raceName: '' }))) }} className="text-[11px] text-[#4600D6] hover:underline">
-                {newRace ? 'Pick from our races instead' : 'New race, no design yet'}
-              </button>
-            )}
-          </div>
-          <div className="space-y-1.5">
-            <div className={`${LINE_GRID} text-[11px] font-semibold text-off-black/45 uppercase tracking-wider`}>
-              <span>Race</span><span>Year</span><span>Prints</span><span title="Internal: which events were sold. The lookup finds the race each runner ran.">Events (note)</span><span />
+              )}
             </div>
-            {lines.map((l, i) => (
-              <div key={i} className={`${LINE_GRID} items-center`}>
-                {l.tbd
-                  ? <div className="col-span-2 text-sm text-off-black/70 px-1">To be decided <span className="text-xs text-off-black/45">paid for now, given to a race later</span></div>
-                  : <>
-                    {newRace
-                      ? <input required value={l.raceName} onChange={e => setLine(i, 'raceName', e.target.value.slice(0, 120))} placeholder="Race name, as the race writes it" className={inputBase} aria-label="Race name" autoFocus />
-                      : <PrintPicker<CatalogPrint> value={catalog?.find(c => c.race === l.raceName)?.title || null} options={catalog} placeholder={l.raceName || 'Choose the race'}
-                          onChange={c => setLine(i, 'raceName', c.race)} />}
-                    <input required value={l.raceYear} onChange={e => setLine(i, 'raceYear', e.target.value.replace(/\D/g, '').slice(0, 4))} className={inputBase} aria-label="Year" />
-                  </>}
-                <input required value={l.quantity} onChange={e => setLine(i, 'quantity', e.target.value.replace(/\D/g, ''))} placeholder="Qty" className={inputBase} aria-label="Prints" />
-                {l.tbd ? <span /> : <input value={l.eventNote} onChange={e => setLine(i, 'eventNote', e.target.value)} placeholder="Full 5, Half 5, 10K 3" className={inputBase} aria-label="Events (internal note)" />}
-                {lines.length > 1 ? <button type="button" onClick={() => setLines(ls => ls.filter((_, j) => j !== i))} className={btnGhost} title="Take this line off" aria-label="Remove line"><X className="w-3.5 h-3.5" /></button> : <span />}
+          )}
+          <div className="flex items-center justify-between rounded-lg bg-subtle-gray px-4 py-3">
+            <span className="text-sm text-off-black/70">Total</span>
+            <span className="text-lg font-bold text-off-black tabular-nums">{units} print{units === 1 ? '' : 's'}{locked && order ? <span className="text-sm font-normal text-off-black/50"> of {order.quantity}</span> : null}</span>
+          </div>
+          {!locked && tierCard}
+        </div>
+      </>
+      case 'print': return <>
+        {title('Which print?', 'One size and one frame for the whole order.')}
+        <div className="space-y-5">
+          <div>{fieldName('Size')}
+            <div className="grid grid-cols-3 gap-2">{opts.sizes.map(o => choice(size === o, () => setSize(o), o, o === '12x18' ? 'Most popular' : o === '8x10' ? 'Smallest' : 'Largest', o))}</div>
+          </div>
+          <div>{fieldName('Frame')}
+            <div className="grid sm:grid-cols-3 gap-2">{[...new Set([...opts.frames, frame])].map(o => choice(frame === o, () => setFrame(o), frameLabel(opts.frameLabels, o), o === 'Unframed' ? 'Print only' : 'Framed, ready to hang', o))}</div>
+          </div>
+          {!newRace && (
+            <div>{fieldName('Their logo on it?')}
+              <div className="grid sm:grid-cols-2 gap-2">
+                {choice(f.printKind === 'standard', () => setF(v => ({ ...v, printKind: 'standard' })), 'No, our standard print', 'Our race design, rendered automatically', 'standard')}
+                {choice(f.printKind === 'cobranded', () => setF(v => ({ ...v, printKind: 'cobranded' })), 'Yes, co-branded', tier && !tier.cobranded ? `Starts at ${tier.cobrandedFrom} prints for a charity` : 'Their logo on the print, made by the designer', 'cobranded')}
+              </div>
+              {tier && !tier.cobranded && f.printKind === 'cobranded' && <p className="text-sm text-amber-800 mt-2">Co-branding starts at {tier.cobrandedFrom} prints for a charity. Only Matt can make an exception.</p>}
+            </div>
+          )}
+        </div>
+      </>
+      case 'ship': return <>
+        {title('Where do the prints go?')}
+        <div className="grid gap-2">
+          {choice(f.shipping === 'runner', () => setF(v => ({ ...v, shipping: 'runner' })), 'To each runner\'s door', 'They give us each runner\'s name and address', 'runner')}
+          {choice(f.shipping === 'organization', () => setF(v => ({ ...v, shipping: 'organization' })), `All to ${f.partnerName.trim() || 'the organization'}`, 'One address; they give us names only', 'organization')}
+        </div>
+        {f.shipping === 'organization' && (
+          <div className="mt-4">
+            <div className="flex items-center justify-between">{fieldName('Ship everything to')}{addrOk(billing) && <button type="button" onClick={() => setShipTo({ ...billing })} className="text-sm text-[#4600D6] hover:underline">Same as billing</button>}</div>
+            <AddressFields value={shipTo} onChange={setShipTo} />
+          </div>
+        )}
+        <p className="text-sm text-off-black/50 mt-4">Shipping is free either way.</p>
+      </>
+      case 'price': return <>
+        {title('What price did you agree?', tier ? `A tier ${tier.tier} charity gets ${tier.discountPercent}% off. That is filled in for you.` : 'Pick how the discount works.')}
+        <div className="grid sm:grid-cols-2 gap-2">
+          {choice(f.discountKind === 'percent', () => setF(v => ({ ...v, discountKind: 'percent', discountPercent: v.discountPercent || (tier ? String(tier.discountPercent) : '') })), 'Percent off', tier ? `${tier.discountPercent}% for this tier` : 'Off our store price', 'percent')}
+          {choice(f.discountKind === 'price', () => setF(v => ({ ...v, discountKind: 'price' })), 'A price we quoted', 'A set price per print', 'price')}
+          {choice(f.discountKind === 'amount', () => setF(v => ({ ...v, discountKind: 'amount' })), 'Dollars off', 'Off the whole order', 'amount')}
+          {choice(!f.discountKind, () => setF(v => ({ ...v, discountKind: '' })), 'No discount', 'Our store price', 'none')}
+        </div>
+        <div className="mt-4 space-y-4">
+          {f.discountKind === 'percent' && <label className="block max-w-[200px]">{fieldName('Percent off')}<div className="relative"><input value={f.discountPercent} onChange={e => setF(v => ({ ...v, discountPercent: e.target.value.replace(/\D/g, '').slice(0, 3) }))} inputMode="numeric" className={`${big} pr-8`} /><span className="absolute right-3 top-1/2 -translate-y-1/2 text-off-black/50">%</span></div></label>}
+          {f.discountKind === 'price' && <label className="block max-w-[200px]">{fieldName('Price per print')}<div className="relative"><span className="absolute left-3 top-1/2 -translate-y-1/2 text-off-black/50">$</span><input value={f.unitPriceDollars} onChange={e => setF(v => ({ ...v, unitPriceDollars: e.target.value.replace(/[^\d.]/g, '') }))} inputMode="decimal" placeholder="112" className={`${big} pl-7`} /></div></label>}
+          {f.discountKind === 'amount' && <label className="block max-w-[200px]">{fieldName('Dollars off')}<div className="relative"><span className="absolute left-3 top-1/2 -translate-y-1/2 text-off-black/50">$</span><input value={f.discountDollars} onChange={e => setF(v => ({ ...v, discountDollars: e.target.value.replace(/[^\d.]/g, '') }))} inputMode="decimal" className={`${big} pl-7`} /></div></label>}
+          {f.discountKind && <label className="block">{fieldName('Why', f.discountKind === 'price' ? '(the quote, and when)' : '(optional, only we see this)')}<input value={f.discountNote} onChange={set('discountNote')} placeholder={f.discountKind === 'price' ? 'Quoted $112 framed in October, before the price change' : 'Charity program'} className={big} /></label>}
+          <p className="text-sm text-off-black/50">The invoice just says "Bulk discount". {opts.maxDiscountPercent ? `${opts.maxDiscountPercent}% off is the most you can give; a price we already quoted can go a little past it. Past that, Matt builds the invoice.` : ''} You see the exact total before anything is sent.</p>
+        </div>
+      </>
+      case 'review': {
+        const section = (k: StepKey, head: string, body: React.ReactNode) => (
+          <div key={k} className="flex items-start justify-between gap-4 py-3 border-b border-border-gray last:border-b-0">
+            <div className="min-w-0"><div className="text-xs font-semibold text-off-black/45 mb-0.5">{head}</div><div className="text-sm text-off-black">{body}</div></div>
+            {editable(k) && <button type="button" onClick={() => change(k)} className="shrink-0 text-sm font-medium text-[#4600D6] hover:underline">Change</button>}
+          </div>
+        )
+        return <>
+          {title(order ? `Review ${order.number}` : 'Review the order', order ? (locked ? 'The invoice has gone out, so the price stands. You can still move prints between races, the ship date and the notes.' : 'Change any section, then save.') : 'Check it against what they asked for. Nothing is sent to them yet.')}
+          <div className="rounded-lg border border-border-gray px-4">
+            {section('who', 'For', pt?.label || 'Not set')}
+            {section('org', 'Contact', <>{f.partnerName || <span className="text-red-600">No name</span>}<br /><span className="text-off-black/60">{f.contactName}{f.contactEmail ? ` · ${f.contactEmail}` : ''}</span><br /><span className={addrOk(billing) ? 'text-off-black/60' : 'text-amber-700'}>{addrOk(billing) ? addrText(billing) : 'No billing address yet: needed before the invoice'}</span></>)}
+            {section('races', `Races · ${units} prints`, <ul className="space-y-0.5">{raceRows.map((l, i) => <li key={i}><span className="tabular-nums font-semibold">{l.quantity}</span> · {l.tbd ? 'To be decided' : `${l.raceName} ${l.raceYear}`}{l.eventNote ? <span className="text-off-black/50"> ({l.eventNote})</span> : null}</li>)}</ul>)}
+            {section('print', 'Print', `${size} · ${frameName} · ${newRace ? 'new race design' : f.printKind === 'cobranded' ? 'their logo on it' : 'standard print'}`)}
+            {section('ship', 'Shipping', f.shipping === 'organization' ? `All to ${f.partnerName}${addrOk(shipTo) ? `, ${addrText(shipTo)}` : ''}` : 'To each runner\'s door, free')}
+            {canInvoice && section('price', 'Price', <>{discountText}{f.discountNote ? <span className="text-off-black/50"> · {f.discountNote}</span> : null}</>)}
+          </div>
+          {!locked && tier && <div className="mt-4">{tierCard}</div>}
+          <div className="grid sm:grid-cols-2 gap-3 mt-5">
+            <label className="block">{fieldName('Ship date', '(optional)')}<input type="date" value={due} onChange={e => setDue(e.target.value)} className={big} /><span className="block text-xs text-off-black/45 mt-1">Leave it blank: each race ships after its race day.</span></label>
+            <label className="block">{fieldName('Notes', '(only we see these)')}<textarea value={f.notes} onChange={set('notes')} rows={3} placeholder="Other races they might add next year" className={`${inputBase} w-full text-base`} /></label>
+          </div>
+        </>
+      }
+    }
+  })()
+
+  return (
+    <div className="fixed inset-0 z-50 bg-off-black/60 flex items-center justify-center p-0 sm:p-4" onClick={onClose}>
+      <form onSubmit={e => { e.preventDefault(); if (step === 'review') save(); else next() }} onClick={e => e.stopPropagation()}
+        className="bg-white sm:rounded-xl shadow-xl w-full max-w-2xl h-[100dvh] sm:h-[min(760px,calc(100dvh-2rem))] flex flex-col overflow-hidden">
+        {/* The steps, as on the store's form. */}
+        <div className="px-5 sm:px-6 pt-4 pb-3 border-b border-border-gray shrink-0">
+          <div className="flex items-center justify-between mb-3">
+            <span className="text-sm font-semibold text-off-black">{order ? `Edit ${order.number}` : 'New bulk order'}{pt && <span className="font-normal text-off-black/50"> · {pt.label}</span>}</span>
+            <button type="button" onClick={onClose} className={btnGhost} aria-label="Close"><X className="w-4 h-4" /></button>
+          </div>
+          <div className="flex gap-1.5" role="list">
+            {steps.map((k, i) => (
+              <div key={k} role="listitem" className="flex-1 min-w-0" aria-current={k === step ? 'step' : undefined}>
+                <div className={`h-1 rounded-full ${i <= at ? 'bg-off-black' : 'bg-border-gray'}`} />
+                <div className={`hidden sm:block text-center text-xs mt-1.5 truncate ${k === step ? 'font-semibold text-off-black' : 'text-off-black/45'}`}>{STEP_LABEL[k]}</div>
               </div>
             ))}
           </div>
-          {!newRace && (
-            <div className="flex flex-wrap gap-3 mt-2">
-              <button type="button" onClick={() => setLines(ls => { const named = ls.filter(l => !l.tbd); return [...named, blankLine(named[named.length - 1]), ...ls.filter(l => l.tbd)] })} className="text-xs font-medium text-[#4600D6] hover:underline">+ Add another race</button>
-              {!hasTbd && <button type="button" onClick={() => setLines(ls => [...ls, { raceName: '', raceYear: '', eventNote: '', quantity: '', tbd: true }])} className="text-xs font-medium text-[#4600D6] hover:underline">+ Prints for a race to be decided</button>}
-            </div>
-          )}
-          {lines.length > 1 && <p className="text-[11px] text-off-black/45 mt-1.5">One invoice for all {units} prints. Each race gets its own runner list and its own names-due date, two weeks before race day.</p>}
         </div>
-
-        {!locked && <>
-        <div className="grid grid-cols-2 gap-2 max-w-md">
-          <label className="block">{label('Size (whole order)')}<select value={size} onChange={e => setSize(e.target.value)} className={`${inputBase} w-full`}>{opts.sizes.map(o => <option key={o}>{o}</option>)}</select></label>
-          <label className="block">{label('Frame (whole order)')}<select value={frame} onChange={e => setFrame(e.target.value)} className={`${inputBase} w-full`}>{[...new Set([...opts.frames, frame])].map(o => <option key={o} value={o}>{frameLabel(opts.frameLabels, o)}</option>)}</select></label>
-        </div>
-
-        {/* A charity's tier, from how many prints: what they get and the discount that goes with it. */}
-        {tier && (
-          <div className="rounded-md border border-[#4600D6]/30 bg-[#4600D6]/[0.04] px-3 py-2.5 text-sm">
-            <div className="font-semibold">Tier {tier.tier} · {tier.name} · {tier.discountPercent}% off</div>
-            <div className="text-xs text-off-black/60 mt-0.5">
-              {tier.tier === 3 ? `Under ${tier.cobrandedFrom} prints: our standard print, no logo. The invoice is good for ${tier.invoiceDays} days.` : tier.tier === 2 ? 'Their logo on our race design.' : 'A new design made from their brief.'}
-              {' '}Paid before any design work starts; the runner link goes out once it is.
-            </div>
+        <div ref={bodyRef} className="flex-1 min-h-0 overflow-y-auto px-5 sm:px-6 py-6">{page}</div>
+        <div className="px-5 sm:px-6 py-4 border-t border-border-gray shrink-0 bg-white">
+          {problem && <p role="alert" className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-md px-3 py-2 mb-3">{problem}</p>}
+          <div className="flex gap-3">
+            <button type="button" onClick={back} className="w-14 shrink-0 inline-flex items-center justify-center rounded-lg border border-border-gray text-off-black/70 hover:bg-subtle-gray" aria-label={fromReview && step !== 'review' ? 'Back to review' : at > 0 ? 'Back' : 'Cancel'}><ChevronLeft className="w-5 h-5" /></button>
+            {step === 'who' && !fromReview
+              ? <div className="flex-1 min-h-[52px] flex items-center text-sm text-off-black/50">Pick one to continue</div>
+              : <button type="submit" disabled={busy} className="flex-1 min-h-[52px] inline-flex items-center justify-center gap-2 rounded-lg bg-[#4600D6] hover:bg-[#3A00B0] text-white text-base font-bold transition-colors disabled:opacity-60">
+                  {busy ? <Loader2 className="w-5 h-5 animate-spin" /> : step === 'review' ? (order ? 'Save changes' : 'Create bulk order') : fromReview ? 'Back to review' : 'Continue'}
+                </button>}
           </div>
-        )}
-
-        {/* The terms */}
-        {canInvoice && <div className="grid grid-cols-2 gap-2">
-          <label className="block">{label('Discount')}
-            <select value={f.discountKind} onChange={set('discountKind')} className={`${inputBase} w-full`}>
-              <option value="">None</option><option value="percent">Percent off</option><option value="price">Price per print</option><option value="amount">Dollars off the order</option>
-            </select>
-          </label>
-          {f.discountKind === 'percent' && <label className="block">{label('Percent')}<input value={f.discountPercent} onChange={e => setF(v => ({ ...v, discountPercent: e.target.value.replace(/\D/g, '').slice(0, 3) }))} placeholder="20" className={`${inputBase} w-full`} /></label>}
-          {f.discountKind === 'price' && <label className="block">{label('Price per print ($)')}<input value={f.unitPriceDollars} onChange={e => setF(v => ({ ...v, unitPriceDollars: e.target.value.replace(/[^\d.]/g, '') }))} placeholder="112" className={`${inputBase} w-full`} /></label>}
-          {f.discountKind === 'amount' && <label className="block">{label('Dollars off')}<input value={f.discountDollars} onChange={e => setF(v => ({ ...v, discountDollars: e.target.value.replace(/[^\d.]/g, '') }))} placeholder="100" className={`${inputBase} w-full`} /></label>}
-          {f.discountKind && <label className="col-span-2 block">{label('Discount note (internal, never on the invoice)')}<input value={f.discountNote} onChange={set('discountNote')} placeholder={f.discountKind === 'price' ? 'The price we quoted them, and when' : 'Why we gave it'} className={`${inputBase} w-full`} /><span className="block text-[11px] text-off-black/45 mt-1">The customer sees "Bulk discount" on the invoice.{opts.maxDiscountPercent ? ` ${opts.maxDiscountPercent}% off is the most without Matt; a price we already quoted can go a little past it with a note here.` : ''}</span></label>}
-        </div>}
-
-        <div>
-          {label('Shipping')}
-          <div className="grid grid-cols-2 gap-2">
-            {(['runner', 'organization'] as const).map(k => (
-              <label key={k} className={`flex items-start gap-2 rounded-md border px-3 py-2 cursor-pointer ${f.shipping === k ? 'border-[#4600D6] bg-[#4600D6]/[0.04]' : 'border-border-gray'}`}>
-                <input type="radio" name="shipping" checked={f.shipping === k} onChange={() => setF(v => ({ ...v, shipping: k }))} className="mt-1 accent-[#4600D6]" />
-                <span className="text-sm"><span className="font-semibold">{k === 'runner' ? 'To each runner' : 'All to the organization'}</span><span className="block text-xs text-off-black/55">{k === 'runner' ? 'Their list needs names and addresses' : 'Their list needs names only'}</span></span>
-              </label>
-            ))}
-          </div>
-          {f.shipping === 'organization' && (
-            <div className="mt-2">
-              <div className="flex items-center justify-between">{label('Ship everything to')}<button type="button" onClick={() => setShipTo({ ...billing })} className="text-[11px] text-[#4600D6] hover:underline">Same as billing</button></div>
-              <AddressFields value={shipTo} onChange={setShipTo} />
-            </div>
-          )}
-        </div>
-
-        </>}
-
-        {/* When it ships. Left empty, each race's prints are due after its race day. */}
-        <label className="block max-w-xs">{label(lines.length > 1 ? 'Ship date (optional: each race ships after its race day)' : 'Ship date (optional: set from race day when empty)')}<input type="date" value={due} onChange={e => setDue(e.target.value)} className={`${inputBase} w-full`} /></label>
-
-        <label className="block">{label('Notes (internal)')}<textarea value={f.notes} onChange={set('notes')} rows={2} placeholder="Other markets interested for next year" className={`${inputBase} w-full`} /></label>
-
-        <div className="flex justify-end gap-2 pt-1">
-          <button type="button" onClick={onClose} className={btnGhost}>Cancel</button>
-          <button type="submit" disabled={busy} className={btnPrimary}>{busy ? <Loader2 className="w-4 h-4 animate-spin" /> : order ? 'Save changes' : 'Create bulk order'}</button>
         </div>
       </form>
     </div>
