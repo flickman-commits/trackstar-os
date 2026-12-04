@@ -72,7 +72,7 @@ function Tile({ item, active }: { item: Item; active?: boolean }) {
 
   const cls = 'group flex flex-col items-center gap-1.5 w-full py-1.5 focus:outline-none'
 
-  if (item.to) return <Link to={item.to} className={cls} title={item.title}>{inner}</Link>
+  if (item.to) return <Link to={item.to} onClick={item.onClick} className={cls} title={item.title}>{inner}</Link>
   if (item.href) {
     return (
       <a href={item.href} target="_blank" rel="noopener noreferrer" className={cls} title={item.title}>
@@ -259,7 +259,6 @@ export function MobileToolBar({
   onOpenHours: () => void
   activeId?: string
 }) {
-  const fulfillmentTo = useFulfillmentReturn()
   const { pathname } = useLocation()
   const [open, setOpen] = useState(false)
   // A new page closes it, however it was reached.
@@ -271,7 +270,7 @@ export function MobileToolBar({
     return () => window.removeEventListener('keydown', onKey)
   }, [open])
   const items: Item[] = [
-    ...railItems(can, fulfillmentTo),
+    ...railItems(can),
     // Discounts and Pace are desktop tools; the phone keeps to the pages.
     // Hours is the exception: a rep logs time from a phone.
     ...(can('hours') ? [{ id: 'hours', label: 'Hours', icon: Clock, onClick: onOpenHours, title: 'Log and submit your time' } as Item] : []),
@@ -295,7 +294,7 @@ export function MobileToolBar({
             const active = item.id === activeId
             const cls = `flex items-center gap-3 w-full px-3 py-2.5 rounded-xl text-left text-[15px] transition-colors ${active ? 'bg-white text-dark-fill font-semibold' : 'text-white/80 active:bg-white/10'}`
             const inner = <><Icon className="w-[18px] h-[18px] shrink-0" />{item.label}</>
-            if (item.to) return <Link key={item.id} to={item.to} onClick={() => setOpen(false)} className={cls}>{inner}</Link>
+            if (item.to) return <Link key={item.id} to={item.to} onClick={() => { setOpen(false); item.onClick?.() }} className={cls}>{inner}</Link>
             return <button key={item.id} onClick={() => { setOpen(false); item.onClick?.() }} className={cls}>{inner}</button>
           })}
         </nav>
@@ -317,28 +316,15 @@ export function MobileToolBar({
 
 /** The places you go. Shared by the desktop rail and the mobile bar. */
 /**
- * Where the Fulfillment tile goes: back to the queue, filters and order you
- * last had open (they live in the address), not to the bare page. Kept for
- * the tab's life; Support keeps its own place by staying mounted.
+ * The Fulfillment tile always goes to the standard queue, at the top, with no
+ * order open: from another page, and from an order or another tab on
+ * Fulfillment itself. (It used to reopen the last order you had open.)
  */
-let lastFulfillment = '/'
-try { lastFulfillment = sessionStorage.getItem('rail.fulfillment') || '/' } catch { /* private window */ }
-function useFulfillmentReturn() {
-  const { pathname, search } = useLocation()
-  const [to, setTo] = useState(lastFulfillment)
-  useEffect(() => {
-    if (pathname === '/' || pathname.startsWith('/orders/')) {
-      lastFulfillment = `${pathname}${search}`
-      try { sessionStorage.setItem('rail.fulfillment', lastFulfillment) } catch { /* fine */ }
-      setTo(lastFulfillment)
-    }
-  }, [pathname, search])
-  return to
-}
+const toFulfillmentTop = () => { window.scrollTo({ top: 0 }) }
 
-function railItems(can: (c: Capability) => boolean, fulfillmentTo = '/'): Item[] {
+function railItems(can: (c: Capability) => boolean): Item[] {
   return [
-    { id: 'fulfillment', label: 'Fulfillment', icon: Package, to: fulfillmentTo, title: 'Orders to personalize, custom designs and partners' },
+    { id: 'fulfillment', label: 'Fulfillment', icon: Package, to: '/', onClick: toFulfillmentTop, title: 'Orders to personalize, custom designs and partners' },
     ...(can('support') ? [{ id: 'support', label: 'Support', icon: Inbox, to: '/support', title: 'The shared inbox for fast@trackstar.art' } as Item]
       : can('support.own') ? [{ id: 'support', label: 'Support', icon: Inbox, to: '/support', title: 'Your conversations with the customers on your custom orders' } as Item] : []),
     // Creators is admin-only, same as the route behind it. Sales is for anyone
@@ -366,9 +352,8 @@ export default function AppSidebar({
   /** Which tile reads as current. 'fulfillment' on the dashboard. */
   activeId?: string
 }) {
-  const fulfillmentTo = useFulfillmentReturn()
   const items: Item[] = [
-    ...railItems(can, fulfillmentTo),
+    ...railItems(can),
     // Pages of their own, so they get tiles; Tools keeps the two popups.
     ...(can('tools.surveys') ? [{ id: 'surveys', label: 'Survey', icon: Vote, to: '/surveys', title: 'Design Survey: community votes on new designs' } as Item] : []),
     ...(can('tools.samples') ? [{ id: 'samples', label: 'Samples', icon: Gift, to: '/samples', title: 'Samples: send prints as Shopify or Gelato orders' } as Item] : []),
