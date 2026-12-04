@@ -36,7 +36,7 @@ export default function OffersTab({ onCount }: { onCount?: (n: number) => void }
   const nothing = !offers.automatic.length && !offers.codes.length && !live.length
   return (
     <div className="h-full min-h-0 overflow-y-auto overscroll-contain">
-      <div className="max-w-[680px] px-5 md:px-8 py-5 md:py-7">
+      <div className="px-5 md:px-8 py-5 md:py-7">
         <div className="flex items-baseline justify-between gap-3">
           <h3 className="text-2xl font-semibold text-off-black">On the site now</h3>
           <button onClick={() => load(true)} disabled={busy} className="inline-flex items-center gap-1 text-[13px] text-off-black/45 hover:text-off-black disabled:opacity-50">
@@ -46,23 +46,34 @@ export default function OffersTab({ onCount }: { onCount?: (n: number) => void }
         {offers.shopifyError && <p className="mt-3 rounded-xl bg-amber-50 px-4 py-2.5 text-[13px] text-amber-900">{offers.shopifyError}</p>}
         {nothing && !offers.shopifyError && <p className="mt-3 text-[15px] text-off-black/60">No sale or public code is running. Customers pay full price unless they have their own code.</p>}
 
+        {(live.length > 0 || offers.isAdmin) && (
+          <section className="mt-5">
+            <div className="flex items-baseline justify-between mb-2">
+              <h4 className="text-[13px] text-off-black/45">Specials</h4>
+              {offers.isAdmin && !editing && <button onClick={() => setEditing(offers.site.map(({ state: _s, ...o }) => o))} className="text-[13px] text-off-black/45 hover:text-off-black">Edit</button>}
+            </div>
+            {editing
+              ? <SiteEditor offers={editing} onChange={setEditing} onCancel={() => setEditing(null)} onSaved={o => { setOffers(o); onCount?.(liveCount(o)); setEditing(null) }} />
+              : live.length
+                ? <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{live.map(o => (
+                    <div key={o.title} className="rounded-2xl border border-green-200 bg-green-50 px-4 py-3.5">
+                      <p className="text-[17px] font-semibold leading-snug text-off-black">{o.title}</p>
+                      {o.detail && <p className="mt-1 text-[14px] leading-snug text-off-black/70">{o.detail}</p>}
+                      <p className="mt-2 text-[12px] text-off-black/45">{siteDates(o)}</p>
+                    </div>
+                  ))}</div>
+                : <p className="py-2 text-[13px] text-off-black/45">The short list of what we are running: Black Friday specials, free shipping, a gift with purchase. Shows at the top for every rep. None listed.</p>}
+          </section>
+        )}
+
         {offers.automatic.length > 0 && (
           <Section title="Applied at checkout, no code needed">
             {offers.automatic.map(o => <Row key={o.id || o.title} big={o.summary || o.title} sub={`${ends(o.endsAt)} · ${o.title} in Shopify`} live />)}
           </Section>
         )}
         {offers.codes.length > 0 && (
-          <Section title="Codes anyone can use">
+          <Section title="Codes anyone can use" grid>
             {offers.codes.map(o => <Row key={o.id || o.title} code={o.code || o.title} big={o.summary || o.title} sub={`${ends(o.endsAt)}${o.usageLimit ? ` · ${o.usageLimit} uses in all` : ''}`} live />)}
-          </Section>
-        )}
-        {(live.length > 0 || offers.isAdmin) && (
-          <Section title="On the site" action={offers.isAdmin && !editing ? <button onClick={() => setEditing(offers.site.map(({ state: _s, ...o }) => o))} className="text-[13px] text-off-black/45 hover:text-off-black">Edit</button> : undefined}>
-            {editing
-              ? <SiteEditor offers={editing} onChange={setEditing} onCancel={() => setEditing(null)} onSaved={o => { setOffers(o); onCount?.(liveCount(o)); setEditing(null) }} />
-              : live.length
-                ? live.map(o => <Row key={o.title} big={o.title} sub={`${o.detail ? `${o.detail} · ` : ''}${siteDates(o)}`} live />)
-                : <p className="py-2 text-[13px] text-off-black/45">Offers the site runs outside Shopify discounts (free shipping, a gift with purchase). None listed.</p>}
           </Section>
         )}
         {soon.length > 0 && <Section title="Starting soon">{soon.map(o => <Row key={o.key} big={o.title} sub={o.sub} />)}</Section>}
@@ -77,11 +88,11 @@ export default function OffersTab({ onCount }: { onCount?: (n: number) => void }
   )
 }
 
-function Section({ title, action, muted, children }: { title: string; action?: React.ReactNode; muted?: boolean; children: React.ReactNode }) {
+function Section({ title, action, muted, grid, children }: { title: string; action?: React.ReactNode; muted?: boolean; grid?: boolean; children: React.ReactNode }) {
   return (
     <section className={`mt-7 ${muted ? 'opacity-70' : ''}`}>
       <div className="flex items-baseline justify-between mb-1"><h4 className="text-[13px] text-off-black/45">{title}</h4>{action}</div>
-      <div className="divide-y divide-border-gray">{children}</div>
+      <div className={grid ? 'grid md:grid-cols-2 md:gap-x-8 [&>*]:border-b [&>*]:border-border-gray' : 'divide-y divide-border-gray'}>{children}</div>
     </section>
   )
 }
@@ -109,7 +120,7 @@ function SiteEditor({ offers, onChange, onCancel, onSaved }: { offers: SiteOffer
   }
   return (
     <div className="py-2 space-y-4">
-      <p className="text-[13px] text-off-black/50">Offers the theme runs that are not Shopify discounts. Each drops off on its own after its last day.</p>
+      <p className="text-[13px] text-off-black/50">The short list at the top of Offers: specials the site runs that are not Shopify discounts. Each drops off on its own after its last day.</p>
       {offers.map((o, i) => (
         <div key={i} className="rounded-xl border border-border-gray p-3 space-y-2">
           <div className="flex gap-2">
