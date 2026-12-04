@@ -169,6 +169,8 @@ export function OrderModal({ order, onClose, onCreated }: { order?: Billing; onC
   const [step, setStep] = useState<StepKey>(order ? 'review' : 'who')
   const [fromReview, setFromReview] = useState(Boolean(order))
   const [problem, setProblem] = useState<string | null>(null)
+  // The message goes as soon as they change something on the page.
+  useEffect(() => { setProblem(null) }, [f, lines, billing, shipTo, size, frame, ptype, newRace])
   const go = (k: StepKey) => { setProblem(null); setStep(k); bodyRef.current?.scrollTo({ top: 0 }) }
   const bodyRef = useRef<HTMLDivElement>(null)
   const at = steps.indexOf(step)
@@ -288,8 +290,8 @@ export function OrderModal({ order, onClose, onCreated }: { order?: Billing; onC
           )}
           <label className="block">{fieldName(pt?.org || 'Organization')}<input autoFocus value={f.partnerName} onChange={set('partnerName')} placeholder={pt?.orgPlaceholder || 'American Heart Association, Philadelphia'} className={big} /></label>
           <div className="grid sm:grid-cols-2 gap-3">
-            <label className="block">{fieldName('Their name')}<input value={f.contactName} onChange={set('contactName')} placeholder="Miles McCaskey" className={big} autoComplete="off" /></label>
-            <label className="block">{fieldName('Their email')}<input type="email" value={f.contactEmail} onChange={set('contactEmail')} placeholder="miles@charity.org" className={big} autoComplete="off" /></label>
+            <label className="block">{fieldName('Their name')}<input value={f.contactName} onChange={set('contactName')} placeholder="Jordan Lee" className={big} autoComplete="off" /></label>
+            <label className="block">{fieldName('Their email')}<input type="email" value={f.contactEmail} onChange={set('contactEmail')} placeholder="jordan@charity.org" className={big} autoComplete="off" /></label>
           </div>
           <div>
             {fieldName('Billing address', '(you can add it later)')}
@@ -303,10 +305,12 @@ export function OrderModal({ order, onClose, onCreated }: { order?: Billing; onC
         <div className="space-y-3">
           {lines.map((l, i) => (
             <div key={i} className="rounded-lg border border-border-gray p-3">
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-sm font-semibold text-off-black">{l.tbd ? 'To be decided' : lines.filter(x => !x.tbd).length > 1 ? `Race ${i + 1}` : 'Race'}</span>
-                {lines.length > 1 && <button type="button" onClick={() => setLines(ls => ls.filter((_, j) => j !== i))} className="text-xs text-off-black/50 hover:text-red-600">Remove</button>}
-              </div>
+              {lines.length > 1 && (
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-sm font-semibold text-off-black">{l.tbd ? 'To be decided' : `Race ${i + 1}`}</span>
+                  <button type="button" onClick={() => setLines(ls => ls.filter((_, j) => j !== i))} className="text-xs text-off-black/50 hover:text-red-600">Remove</button>
+                </div>
+              )}
               {l.tbd ? (
                 <div className="flex items-center gap-3">
                   <input value={l.quantity} onChange={e => setLine(i, 'quantity', e.target.value.replace(/\D/g, ''))} placeholder="0" inputMode="numeric" className={`${big} max-w-[120px]`} aria-label="Prints to be decided" />
@@ -319,8 +323,8 @@ export function OrderModal({ order, onClose, onCreated }: { order?: Billing; onC
                       ? <input value={l.raceName} onChange={e => setLine(i, 'raceName', e.target.value.slice(0, 120))} placeholder="As the race writes it" className={big} aria-label="Race name" autoFocus />
                       : <PrintPicker<CatalogPrint> value={catalog?.find(c => c.race === l.raceName)?.title || null} options={catalog} placeholder={l.raceName || 'Choose the race'} onChange={c => setLine(i, 'raceName', c.race)} />}
                   </label>
-                  <label className="block">{fieldName('Year')}<input value={l.raceYear} onChange={e => setLine(i, 'raceYear', e.target.value.replace(/\D/g, '').slice(0, 4))} inputMode="numeric" className={big} /></label>
-                  <label className="block">{fieldName('Prints')}<input value={l.quantity} onChange={e => setLine(i, 'quantity', e.target.value.replace(/\D/g, ''))} placeholder="0" inputMode="numeric" className={big} /></label>
+                  <label className="block">{fieldName('Year')}<input value={l.raceYear} onChange={e => setLine(i, 'raceYear', e.target.value.replace(/\D/g, '').slice(0, 4))} inputMode="numeric" className={`${big} ${newRace ? '' : 'h-[62px]'}`} /></label>
+                  <label className="block">{fieldName('Prints')}<input value={l.quantity} onChange={e => setLine(i, 'quantity', e.target.value.replace(/\D/g, ''))} placeholder="0" inputMode="numeric" className={`${big} ${newRace ? '' : 'h-[62px]'}`} /></label>
                   <label className="col-span-3 block">{fieldName('Distances sold', '(optional, a note for us)')}<input value={l.eventNote} onChange={e => setLine(i, 'eventNote', e.target.value)} placeholder="Full 5, Half 5" className={`${inputBase} w-full`} /></label>
                 </div>
               )}
