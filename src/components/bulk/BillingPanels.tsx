@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import { Loader2, Upload, Download, X, Copy, AlertTriangle, ExternalLink, Send, Receipt, Flag, HeartHandshake, Building2, Check, ChevronLeft, Plus } from 'lucide-react'
+import { Loader2, Upload, Download, X, AlertTriangle, Flag, HeartHandshake, Building2, Check, ChevronLeft, Plus } from 'lucide-react'
 import { toast } from 'sonner'
 import { apiFetch } from '@/lib/api'
 import PrintPicker, { type PrintOption } from '@/components/PrintPicker'
-import { btnPrimary, btnSecondary, btnGhost, inputBase } from '@/lib/ui'
-import { useArmed } from '@/lib/useArmed'
+import { btnSecondary, btnGhost, inputBase } from '@/lib/ui'
 import { putUpload } from '../../lib/putUpload'
+import { billingApi, money, type InvoiceState } from '@/lib/bulkInvoice'
 
 /**
  * A bulk order's billing (server/domain/bulk/billing.js): the organization,
@@ -62,16 +62,8 @@ type PastDetails = {
   printKind: 'standard' | 'cobranded'; shipping: 'runner' | 'organization'; shipToAddress: Address | null; partnerType?: PartnerType | null
   discountKind?: 'percent' | 'amount' | 'price' | null; discountPercent?: number | null; discountCents?: number | null; discountNote?: string | null
 }
-type Quote = { percentOff?: number; keep?: { unitCostCents: number; costCents: number; feeCents: number; keepCents: number; marginPercent: number } | null; lines: { key?: string; number: string; raceName: string | null; raceYear: number | null; quantity: number; productSize: string; frameType: string; unitCents?: number; subtotalCents?: number | null; missing?: string; priceNote?: string }[]; subtotalCents: number; discountCents: number; totalCents: number; missing: string[] }
 
-const money = (cents: number) => `$${(cents / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 
-async function billingApi<T>(body: Record<string, unknown>): Promise<T> {
-  const res = await apiFetch(`${API_BASE}/api/bulk/billing`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-  const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(data.error || 'Request failed')
-  return data as T
-}
 
 function AddressFields({ value, onChange, withCompany = false }: { value: Address; onChange: (a: Address) => void; withCompany?: boolean }) {
   const set = (k: keyof Address) => (e: React.ChangeEvent<HTMLInputElement>) => onChange({ ...value, [k]: e.target.value })
@@ -93,7 +85,7 @@ function AddressFields({ value, onChange, withCompany = false }: { value: Addres
  * and what still changes is which races the prints go to, the ship date and
  * the notes.
  */
-export function OrderModal({ order, onClose, onCreated }: { order?: Billing; onClose: () => void; onCreated: (order: Billing) => void }) {
+export function OrderModal({ order, onClose, onCreated, startAt }: { order?: Billing; onClose: () => void; onCreated: (order: Billing) => void; /** Open an existing order on one page (its billing address, say) instead of the review. */ startAt?: 'org' | 'races' | 'print' | 'ship' | 'price' }) {
   // The discount is money: whoever invoices bulk orders sets it (api/_routes/bulk/billing.js ignores it from anyone else).
   const [opts, setOpts] = useState<{ events: string[]; sizes: string[]; frames: string[]; frameLabels?: Record<string, string>; canInvoice?: boolean; charityTiers?: CharityTier[]; maxDiscountPercent?: number }>({ events: ['Marathon', 'Half Marathon', '10 Miler', '10K', '8K', '5K'], sizes: ['8x10', '12x18', '16x24'], frames: ['Unframed', 'Natural Premium Oak', 'Black Premium Oak'] })
   const canInvoice = Boolean(opts.canInvoice)
@@ -166,7 +158,7 @@ export function OrderModal({ order, onClose, onCreated }: { order?: Billing; onC
   const STEP_LABEL: Record<StepKey, string> = { who: 'Buyer', org: 'Contact', races: 'Races', print: 'Print', ship: 'Shipping', price: 'Price', review: 'Review' }
   const steps: StepKey[] = (['who', 'org', 'races', 'print', 'ship', 'price', 'review'] as StepKey[]).filter(k => k !== 'price' || canInvoice)
   // Editing opens on the review, where each section has its own Change.
-  const [step, setStep] = useState<StepKey>(order ? 'review' : 'who')
+  const [step, setStep] = useState<StepKey>(order ? (startAt || 'review') : 'who')
   const [fromReview, setFromReview] = useState(Boolean(order))
   const [problem, setProblem] = useState<string | null>(null)
   // The message goes as soon as they change something on the page.
@@ -549,96 +541,47 @@ function EventFileRow({ order, race, entry, onChanged }: { order: Billing; race:
 }
 
 /**
- * Sidebar card: who is paying and the Shopify invoice (build, open, copy the
- * customer's link, email). The bulk order view loads `order` (its billing,
- * from /api/bulk/billing) and reloads after a change.
+ * Side panel: the invoice in one line (total, discount, where it stands),
+ * with the full receipt and what we keep behind "See breakdown".
  */
-export function InvoiceCard({ order, onChanged }: { order: Billing; onChanged: () => void }) {
-  // Prices and the invoice: admins, and whoever has "Invoice bulk orders".
-  const isAdmin = Boolean(order.canInvoice)
-  const [quote, setQuote] = useState<Quote | null>(null)
-  const [busy, setBusy] = useState<string | null>(null)
-  const { arm, isArmed } = useArmed()
-
-  useEffect(() => {
-    if (!isAdmin) return
-    apiFetch(`${API_BASE}/api/bulk/billing?id=${encodeURIComponent(order.id)}&quote=1`).then(r => r.ok ? r.json() : null).then(setQuote).catch(() => setQuote(null))
-  }, [order.id, order.shopifyDraftId, isAdmin])
-
-  const buildInvoice = async () => {
-    setBusy('invoice')
-    try {
-      const out = await billingApi<{ draftName: string; quote: Quote }>({ action: 'invoice', id: order.id })
-      setQuote(out.quote)
-      toast.success(`Shopify invoice ${out.draftName} is ready`)
-      onChanged()
-    } catch (err) { toast.error((err as Error).message) } finally { setBusy(null) }
-  }
-  const send = async () => {
-    if (!order.contactEmail) { toast.error('Add the contact email first'); return }
-    if (!arm('send')) return
-    setBusy('send')
-    try {
-      const out = await billingApi<{ sentTo: string }>({ action: 'send-invoice', id: order.id })
-      toast.success(`Invoice sent to ${out.sentTo}`)
-      onChanged()
-    } catch (err) { toast.error((err as Error).message) } finally { setBusy(null) }
-  }
-
-  const discount = order.discountKind === 'percent' ? `${order.discountPercent}% off` : order.discountKind === 'amount' ? `${money(order.discountCents || 0)} off` : order.discountKind === 'price' ? `${money(order.unitPriceCents || 0)} a print${quote?.percentOff ? ` (${quote.percentOff}% off)` : ''}` : 'No discount'
-  const row = 'w-full inline-flex items-center justify-center gap-1.5'
+export function InvoiceSummary({ order, inv }: { order: Billing; inv: InvoiceState }) {
+  const [open, setOpen] = useState(false)
+  const { quote } = inv
+  const status = order.paidAt ? `Paid${order.shopifyOrderName ? ` · ${order.shopifyOrderName}` : ''}`
+    : order.invoiceSentAt ? `Sent ${new Date(order.invoiceSentAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`
+    : order.shopifyDraftId ? 'Built, not sent' : 'Not built yet'
+  const tone = order.paidAt ? 'text-green-700' : order.invoiceSentAt ? 'text-amber-700' : 'text-off-black/50'
   return (
-    <div className="bg-subtle-gray border border-border-gray rounded-md p-3 space-y-3">
-      <div>
-        <div className="text-[10px] font-semibold text-off-black/40 uppercase tracking-wider mb-0.5">Customer &amp; invoice</div>
-        <div className="text-sm font-semibold text-off-black">{order.contactName || 'No contact yet'}</div>
-        {order.contactEmail && <div className="text-xs text-off-black/60 break-all">{order.contactEmail}</div>}
+    <div className="mt-3 pt-2 border-t border-border-gray">
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="text-[11px] text-off-black/50">Invoice</span>
+        <span className="text-sm font-bold text-off-black tabular-nums">{inv.total || '…'}</span>
       </div>
-      {isAdmin && (
-        <div className="text-xs space-y-0.5">
-          <div className="text-off-black/70">{discount}{order.discountNote ? <span className="text-off-black/45"> · {order.discountNote}</span> : null}</div>
-          {quote && (
-            <>
-              {quote.lines.length > 1 && quote.lines.map((l, i) => (
-                <div key={l.key || i} className="flex justify-between gap-2 text-off-black/55"><span className="min-w-0 truncate">{l.quantity} × {l.raceName ? `${l.raceName} ${l.raceYear}` : 'To be decided'}</span><span>{l.subtotalCents != null ? money(l.subtotalCents) : '—'}</span></div>
-              ))}
-              <div className="flex justify-between text-off-black/55"><span>Subtotal</span><span>{money(quote.subtotalCents)}</span></div>
-              {quote.discountCents > 0 && <div className="flex justify-between text-off-black/55"><span>Discount</span><span>−{money(quote.discountCents)}</span></div>}
-              <div className="flex justify-between font-bold text-off-black text-sm pt-0.5"><span>Total</span><span>{money(quote.totalCents)}</span></div>
-              <div className="text-[11px] text-off-black/45">Free shipping, prices from Shopify</div>
-              {quote.keep && (
-                <div className="mt-2 pt-2 border-t border-border-gray" title={`Each print costs us ${money(quote.keep.unitCostCents)} to make and ship to a runner (Artelo's price today). Card fee ${money(quote.keep.feeCents)}.`}>
-                  <div className="flex justify-between text-off-black/55"><span>Prints and shipping</span><span>−{money(quote.keep.costCents)}</span></div>
-                  <div className="flex justify-between text-off-black/55"><span>Card fee</span><span>−{money(quote.keep.feeCents)}</span></div>
-                  <div className={`flex justify-between font-semibold ${quote.keep.keepCents < 0 ? 'text-red-600' : 'text-emerald-700'}`}><span>We keep</span><span>{money(quote.keep.keepCents)} · {quote.keep.marginPercent}%</span></div>
-                </div>
-              )}
-            </>
+      <div className="flex items-baseline justify-between gap-2 text-xs">
+        <span className={tone}>{status}</span>
+        <span className="text-off-black/55">{inv.discount}</span>
+      </div>
+      {quote && (
+        <button type="button" onClick={() => setOpen(o => !o)} className="mt-1 text-[11px] font-medium text-[#4600D6] hover:underline underline-offset-2">{open ? 'Hide breakdown' : 'See breakdown'}</button>
+      )}
+      {open && quote && (
+        <div className="mt-1.5 text-xs space-y-0.5">
+          {quote.lines.map((l, i) => (
+            <div key={l.key || i} className="flex justify-between gap-2 text-off-black/55"><span className="min-w-0 truncate">{l.quantity} × {l.raceName ? `${l.raceName} ${l.raceYear}` : 'To be decided'}</span><span>{l.subtotalCents != null ? money(l.subtotalCents) : '—'}</span></div>
+          ))}
+          {quote.discountCents > 0 && <div className="flex justify-between text-off-black/55"><span>Discount</span><span>−{money(quote.discountCents)}</span></div>}
+          <div className="flex justify-between font-semibold text-off-black"><span>Total</span><span>{money(quote.totalCents)}</span></div>
+          {quote.keep && (
+            <div className="pt-1 mt-1 border-t border-border-gray" title={`Each print costs us ${money(quote.keep.unitCostCents)} to make and ship (Artelo's price today).`}>
+              <div className="flex justify-between text-off-black/55"><span>Prints and shipping</span><span>−{money(quote.keep.costCents)}</span></div>
+              <div className="flex justify-between text-off-black/55"><span>Card fee</span><span>−{money(quote.keep.feeCents)}</span></div>
+              <div className={`flex justify-between font-semibold ${quote.keep.keepCents < 0 ? 'text-red-600' : 'text-emerald-700'}`}><span>We keep</span><span>{money(quote.keep.keepCents)} · {quote.keep.marginPercent}%</span></div>
+            </div>
           )}
-          {quote && quote.missing.length > 0 && <p className="text-red-600">{quote.missing.join('; ')}</p>}
-          {quote?.lines.map((l, i) => l.priceNote && <p key={l.key || i} className="text-off-black/55">{l.priceNote}.</p>)}
+          {order.discountNote && <p className="text-off-black/45 pt-1">{order.discountNote}</p>}
+          {quote.lines.map((l, i) => l.priceNote && <p key={l.key || i} className="text-off-black/45">{l.priceNote}.</p>)}
         </div>
       )}
-      {isAdmin && !order.paidAt && quote && (
-        <div className="space-y-1.5">
-          {!order.invoiceSentAt && (
-            <button onClick={buildInvoice} disabled={busy !== null || quote.missing.length > 0} className={`${order.shopifyDraftId ? btnSecondary : btnPrimary} ${row}`} title={quote.missing.join('; ') || undefined}>
-              {busy === 'invoice' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Receipt className="w-3.5 h-3.5" />}{order.shopifyDraftId ? `Update invoice ${order.shopifyDraftName || ''}` : 'Build Shopify invoice'}
-            </button>
-          )}
-          {order.invoiceUrl && <button onClick={send} disabled={busy !== null} className={`${order.invoiceSentAt ? btnSecondary : btnPrimary} ${row}`}>{busy === 'send' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}{isArmed('send') ? `Click again: Shopify emails it to ${order.contactEmail}` : order.invoiceSentAt ? 'Email it again' : 'Email invoice'}</button>}
-        </div>
-      )}
-      {(order.adminUrl || order.invoiceUrl) && isAdmin && (
-        <div className="flex flex-col items-start gap-1">
-          {order.adminUrl && <a href={order.adminUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 text-xs font-medium text-[#4600D6] hover:underline underline-offset-2"><ExternalLink className="w-3.5 h-3.5" /> Open in Shopify</a>}
-          {order.invoiceUrl && !order.paidAt && <button onClick={() => navigator.clipboard.writeText(order.invoiceUrl!).then(() => toast.success('Customer payment link copied'))} className="inline-flex items-center gap-1.5 text-xs font-medium text-[#4600D6] hover:underline underline-offset-2"><Copy className="w-3.5 h-3.5" /> Copy customer payment link</button>}
-        </div>
-      )}
-      {!isAdmin && !order.paidAt && <p className="text-xs text-off-black/50">Building and sending the invoice needs the "Invoice bulk orders" permission.</p>}
-      {order.invoiceSentAt && !order.paidAt && <p className="text-[11px] text-off-black/45">Emailed {new Date(order.invoiceSentAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}. Turns paid on its own once they pay.</p>}
-      {order.paidAt && <p className="text-xs font-medium text-green-700">Paid{order.shopifyOrderName ? ` · ${order.shopifyOrderName}` : ''}</p>}
-      {order.notes && <p className="text-xs text-off-black/60 whitespace-pre-wrap border-t border-border-gray pt-2">{order.notes}</p>}
     </div>
   )
 }

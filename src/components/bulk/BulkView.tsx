@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   Plus, Loader2, Copy, ExternalLink, RefreshCw, FlaskConical,
-  CheckCircle2, ChevronLeft, ChevronDown, ChevronUp, Trash2, Pencil, RotateCcw,
+  CheckCircle2, ChevronLeft, ChevronDown, ChevronUp, Trash2, Pencil, RotateCcw, Receipt, Send,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { apiFetch } from '@/lib/api'
@@ -9,8 +9,10 @@ import { btnPrimary, btnSecondary, btnGhost, inputBase } from '@/lib/ui'
 import { useArmed } from '@/lib/useArmed'
 import { useAuth } from '@/lib/auth'
 import AssigneePicker, { Avatar, type Teammate } from '@/components/AssigneePicker'
-import { OrderModal, InvoiceCard, ProductionFile, type Billing } from '@/components/bulk/BillingPanels'
-import { CharitySteps } from '@/components/bulk/CharitySteps'
+import { OrderModal, InvoiceSummary, ProductionFile, type Billing } from '@/components/bulk/BillingPanels'
+import { useInvoice } from '@/lib/bulkInvoice'
+import { CharitySteps, EmailButtons } from '@/components/bulk/CharitySteps'
+import { charitySteps } from '@/lib/charitySteps'
 import StatusPill from '@/components/orders/StatusPill'
 import { RefundModal, RefundsCard } from '@/components/bulk/BulkRefunds'
 import { useRefunds } from '@/lib/bulkRefunds'
@@ -124,6 +126,11 @@ const PAYMENT: Record<string, { label: string; dot: string; color: string; bg: s
   sent: { label: 'Invoice sent', dot: 'bg-amber-500', color: 'text-amber-700', bg: 'bg-amber-50' },
   paid: { label: 'Paid', dot: 'bg-emerald-500', color: 'text-emerald-700', bg: 'bg-emerald-50' },
 }
+/** The order's journey, as the header shows it. */
+type Stage = 'invoice' | 'payment' | 'runners' | 'production' | 'done'
+const JOURNEY: { key: Stage; label: string }[] = [
+  { key: 'invoice', label: 'Invoice' }, { key: 'payment', label: 'Payment' }, { key: 'runners', label: 'Runners' }, { key: 'production', label: 'Production' }, { key: 'done', label: 'Done' },
+]
 const STAGES: { key: string; label: string }[] = [
   { key: 'collecting', label: 'Collecting Info' },
   { key: 'fulfillment', label: 'Fulfillment' },
@@ -285,9 +292,10 @@ function BulkDetail({ id, onBack, onOpenRunner, refreshRunners, team, meId }: { 
   const [intakeLinkOpen, setIntakeLinkOpen] = useState(false)
   // The order's billing record: customer, terms, invoice, and a co-branded file's check.
   const [billing, setBilling] = useState<Billing | null>(null)
-  const [editingOrder, setEditingOrder] = useState(false)
+  // The order form, open on its review (true) or on one page (its billing address).
+  const [editingOrder, setEditingOrder] = useState<boolean | 'org'>(false)
   const { arm, isArmed } = useArmed()
-  const { isAdmin } = useAuth()
+  const { isAdmin, user } = useAuth()
   // Refunds (bulk/BulkRefunds.tsx): the dialog, and the card of those asked for.
   const refunds = useRefunds(id)
   const [refundOpen, setRefundOpen] = useState(false)
@@ -301,6 +309,8 @@ function BulkDetail({ id, onBack, onOpenRunner, refreshRunners, team, meId }: { 
     setBilling(d?.order || null)
   }, [id, onBack])
   useEffect(() => { load() }, [load])
+  // The invoice (quote, build, email), shared by the Next card, the side panel and Actions.
+  const inv = useInvoice(billing, load)
 
   const act = async (body: Record<string, unknown>, ok?: string) => {
     try {
@@ -385,16 +395,15 @@ function BulkDetail({ id, onBack, onOpenRunner, refreshRunners, team, meId }: { 
   // ── Cards, so the status decides the order rather than the markup ──
   const intakeCard = (
     <div className="bg-white border border-border-gray rounded-md p-4">
-      {!collecting && (
+      {(
         <button onClick={() => setIntakeLinkOpen(o => !o)} className="w-full flex items-center justify-between text-left -my-1">
-          <span className="text-xs font-semibold uppercase tracking-tight text-off-black/60">Partner intake link</span>
+          <span className="text-sm font-semibold text-off-black">Runner list links <span className="font-normal text-off-black/50">· the note on them, or a new link</span></span>
           {intakeLinkOpen ? <ChevronUp className="w-4 h-4 text-off-black/40" /> : <ChevronDown className="w-4 h-4 text-off-black/40" />}
         </button>
       )}
-      {(collecting || intakeLinkOpen) && <div className={collecting ? '' : 'mt-3'}>
+      {intakeLinkOpen && <div className="mt-3">
       <div className="flex flex-col md:flex-row md:items-center gap-3">
         <div className="flex-1 min-w-0">
-          {collecting && <div className="text-[11px] font-semibold text-[#4600D6] uppercase tracking-wider">Partner intake link</div>}
           <p className="text-sm text-off-black/70 mt-0.5">Send this to {b.partnerName}. They enter each runner's name and shipping address and the list fills in here.</p>
           <div className="mt-2 font-mono text-[12px] text-off-black/60 truncate">{intakeLink}</div>
         </div>
@@ -414,32 +423,21 @@ function BulkDetail({ id, onBack, onOpenRunner, refreshRunners, team, meId }: { 
     </div>
   )
 
-  // Each runner's print renders (render worker) from the race design, or for a
-  // co-branded order from its uploaded file, is approved in their order, and
-  // its PDF becomes that runner's file for the Artelo sheet.
-  const standardCard = (
-    <div className="bg-white border border-border-gray rounded-md p-4">
-      <div className="text-[11px] font-semibold text-off-black/50 uppercase tracking-wider">{b.printKind === 'cobranded' ? 'Co-branded prints' : 'Standard prints'}</div>
-      <div className="text-lg font-bold text-off-black leading-tight mt-0.5">{raceTitle}{!several && b.eventType && b.eventType !== 'Marathon' ? ` · ${b.eventType}` : ''}</div>
-      <p className="text-xs text-off-black/60 mt-1">Each runner's print renders from {b.printKind === 'cobranded' ? 'the uploaded co-branded file' : 'the race design'} once they are researched. Open a runner to approve their design; an approved print goes straight to Artelo production, no hold.</p>
-      <div className="flex flex-wrap items-center gap-1.5 mt-2">
-        <span className="inline-flex items-center px-2 py-1 bg-white border border-border-gray rounded text-xs font-semibold text-off-black">{b.productSize}</span>
-        <span className="inline-flex items-center px-2 py-1 bg-white border border-border-gray rounded text-xs font-semibold text-off-black">{b.frameType}</span>
-      </div>
-    </div>
-  )
-
   // An order spread over several races: each with its prints, its date, and when its names are due.
+  // Research finds nothing before race day, so it is offered once a race on the order has been run.
+  const anyRaced = (several ? raceLines.map(l => l.raceDate) : [b.raceDate]).some(x => x && new Date(x).getTime() < Date.now())
+  // Before payment it is what they are buying (race, day, prints); after, where each race's names stand.
+  const namesStage = b.paymentStatus === 'paid' || r.paid
   const racesCard = (
     <div className="bg-white border border-border-gray rounded-md">
       <div className="px-4 py-3 border-b border-border-gray flex items-center justify-between gap-2">
         <h3 className="text-sm font-semibold uppercase tracking-tight">Races</h3>
-        <span className="text-xs text-off-black/50 tabular-nums">{runners.length} of {b.quantity} prints have a runner</span>
+        <span className="text-xs text-off-black/50 tabular-nums">{namesStage ? `${runners.length} of ${b.quantity} prints have a runner` : `${b.quantity} prints`}</span>
       </div>
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="bg-subtle-gray text-[11px] uppercase tracking-wider text-off-black/50">
-            <tr><th className="text-left pl-4 pr-3 py-2 font-semibold">Race</th><th className="text-left px-3 py-2 font-semibold">Race day</th><th className="text-left px-3 py-2 font-semibold">Names due</th><th className="text-right pl-3 pr-4 py-2 font-semibold">Runners</th></tr>
+            <tr><th className="text-left pl-4 pr-3 py-2 font-semibold">Race</th><th className="text-left px-3 py-2 font-semibold">Race day</th>{namesStage && <th className="text-left px-3 py-2 font-semibold">Names due</th>}<th className="text-right pl-3 pr-4 py-2 font-semibold">{namesStage ? 'Runners' : 'Prints'}</th></tr>
           </thead>
           <tbody>
             {raceLines.map(l => {
@@ -448,14 +446,14 @@ function BulkDetail({ id, onBack, onOpenRunner, refreshRunners, team, meId }: { 
                 <tr key={`${l.raceName} ${l.raceYear}`} className="border-t border-border-gray/70">
                   <td className="pl-4 pr-3 py-2.5 font-medium text-off-black">{l.raceName} {l.raceYear}{l.events ? <span className="block text-[11px] font-normal text-off-black/45">{l.events}</span> : null}</td>
                   <td className="px-3 py-2.5 text-xs text-off-black/70 whitespace-nowrap">{l.raceDate ? fmtDate(l.raceDate) : 'Not set'}</td>
-                  <td className={`px-3 py-2.5 text-xs whitespace-nowrap ${late ? 'text-red-600 font-semibold' : 'text-off-black/70'}`}>{l.namesDue ? fmtDate(l.namesDue) : ''}</td>
-                  <td className="pl-3 pr-4 py-2.5 text-right tabular-nums whitespace-nowrap"><span className={l.entered >= l.quantity ? 'text-emerald-700 font-semibold' : 'text-off-black'}>{l.entered}</span><span className="text-off-black/45"> of {l.quantity}</span></td>
+                  {namesStage && <td className={`px-3 py-2.5 text-xs whitespace-nowrap ${late ? 'text-red-600 font-semibold' : 'text-off-black/70'}`}>{l.namesDue ? fmtDate(l.namesDue) : ''}</td>}
+                  <td className="pl-3 pr-4 py-2.5 text-right tabular-nums whitespace-nowrap">{namesStage ? <><span className={l.entered >= l.quantity ? 'text-emerald-700 font-semibold' : 'text-off-black'}>{l.entered}</span><span className="text-off-black/45"> of {l.quantity}</span></> : <span className="text-off-black">{l.quantity}</span>}</td>
                 </tr>
               )
             })}
             {undecided > 0 && (
               <tr className="border-t border-border-gray/70 bg-subtle-gray/50">
-                <td className="pl-4 pr-3 py-2.5 text-off-black/70" colSpan={3}>To be decided <span className="text-xs text-off-black/45">paid for, not given to a race yet. Edit order to move them to a race.</span></td>
+                <td className="pl-4 pr-3 py-2.5 text-off-black/70" colSpan={namesStage ? 3 : 2}>To be decided <span className="text-xs text-off-black/45">paid for, given to a race later{namesStage ? '. Edit order to move them to a race.' : ''}</span></td>
                 <td className="pl-3 pr-4 py-2.5 text-right tabular-nums text-off-black/70">{undecided}</td>
               </tr>
             )}
@@ -465,7 +463,6 @@ function BulkDetail({ id, onBack, onOpenRunner, refreshRunners, team, meId }: { 
     </div>
   )
 
-  const productionCard = standardCard
   const runnersCard = (
     <div className="bg-white border border-border-gray rounded-md">
       <div className="p-3 md:p-4 border-b border-border-gray flex flex-wrap items-center justify-between gap-2">
@@ -479,7 +476,7 @@ function BulkDetail({ id, onBack, onOpenRunner, refreshRunners, team, meId }: { 
         <div className="flex flex-wrap gap-2">
           {!submitted && <button onClick={() => setIntakeOpen(o => !o)} className={btnSecondary}><Plus className="w-3.5 h-3.5" /> Add runners</button>}
           {/* Also while names are still coming in: whoever is on the list can be researched once the race is run. */}
-          {!submitted && r.paid && (
+          {!submitted && r.paid && anyRaced && (
             <button onClick={researchAll} disabled={!canResearch || researching || allResearched} className={btnPrimary} title={!r.paid ? 'Mark paid first' : !r.scraper.ok ? 'Scraper is not ready' : allResearched ? 'Everyone is researched' : 'Research every runner without results'}>
               {researching ? <Loader2 className="w-4 h-4 animate-spin" /> : <FlaskConical className="w-4 h-4" />} {researching ? 'Researching…' : `Research ${runners.filter(x => !x.researched).length || 'all'}`}
             </button>
@@ -556,9 +553,10 @@ function BulkDetail({ id, onBack, onOpenRunner, refreshRunners, team, meId }: { 
     </div>
   )
 
-  const pay = PAYMENT[b.paymentStatus || (r.paid ? 'paid' : 'not_sent')]
+  const payKey = b.paymentStatus || (r.paid ? 'paid' : 'not_sent')
+  const pay = PAYMENT[payKey]
   const label = 'text-[10px] font-semibold text-off-black/40 uppercase tracking-wider mb-1.5'
-  const link = 'self-start inline-flex items-center gap-1.5 text-xs font-medium text-[#4600D6] hover:underline underline-offset-2 disabled:opacity-50'
+  const link = 'self-start inline-flex items-center gap-1.5 text-xs font-medium text-[#4600D6] hover:underline underline-offset-2 disabled:opacity-50 disabled:no-underline'
   // A status you can change from the pill itself, as on the order view.
   const pill = (p: { label: string; dot: string; color: string; bg: string }, value: string, options: [string, string][], onPick: (v: string) => void, title: string) => (
     <label className={`relative shrink-0 inline-flex items-center gap-1.5 pl-2 pr-1.5 py-0.5 rounded-full border border-border-gray text-xs font-medium whitespace-nowrap cursor-pointer ${p.bg} ${p.color}`} title={title}>
@@ -569,59 +567,172 @@ function BulkDetail({ id, onBack, onOpenRunner, refreshRunners, team, meId }: { 
     </label>
   )
 
+  // ── Where the order is in its journey: the page shows what this part needs, nothing more ──
+  const stage: Stage = submitted ? 'done' : payKey === 'not_sent' ? 'invoice' : payKey === 'sent' ? 'payment' : fulfilling ? 'production' : 'runners'
+  const at = JOURNEY.findIndex(j => j.key === stage)
+  const paidNow = payKey === 'paid'
+  const charity = b.partnerType === 'charity' && billing ? charitySteps({ order: b, billing, intakeLink, runnerLink, me: user?.firstName || '' }) : null
+  const cstep = charity?.next || null
+  const sentDays = billing?.invoiceSentAt ? Math.floor((Date.now() - new Date(billing.invoiceSentAt).getTime()) / 864e5) : 0
+  const missing = inv.quote?.missing || []
+  const unresearched = runners.filter(x => !x.researched).length
+  // The first race still waiting on names, for the Next card.
+  const dueNext = raceLines.filter(l => l.entered < l.quantity && l.namesDue).sort((x, y) => String(x.namesDue).localeCompare(String(y.namesDue)))[0]
+  const big = 'min-h-[44px] px-5 text-sm'
+
+  const next = (() => {
+    let title = '', sub: React.ReactNode = null, buttons: React.ReactNode = null, after: React.ReactNode = null
+    if (stage === 'invoice') {
+      const built = Boolean(billing?.shopifyDraftId)
+      title = built ? 'Check the invoice, then email it' : 'Build the invoice'
+      sub = !inv.can ? 'Someone with the "Invoice bulk orders" permission builds and sends it.'
+        : <>Total <span className="font-semibold text-off-black">{inv.total || '…'}</span> · {inv.discount}. {built ? `Shopify invoice ${billing?.shopifyDraftName || ''} is built. Emailing it sends it to ${billing?.contactEmail || 'the contact'}.` : 'Check it against what you quoted, then build it in Shopify.'}</>
+      if (inv.can) buttons = <>
+        {!built
+          ? <button onClick={inv.build} disabled={inv.busy !== null || missing.length > 0} className={`${btnPrimary} ${big}`}>{inv.busy === 'invoice' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Receipt className="w-4 h-4" />} Build Shopify invoice</button>
+          : <button onClick={inv.send} disabled={inv.busy !== null} className={`${btnPrimary} ${big}`}>{inv.busy === 'send' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />} {inv.sendArmed ? `Click again: Shopify emails ${billing?.contactEmail}` : 'Email invoice'}</button>}
+        {built && billing?.adminUrl && <a href={billing.adminUrl} target="_blank" rel="noopener noreferrer" className={`${btnSecondary} ${big}`}><ExternalLink className="w-4 h-4" /> Open in Shopify</a>}
+        {missing.length > 0 && <button onClick={() => setEditingOrder(missing.some(m => /billing address/i.test(m)) ? 'org' : true)} className={`${btnSecondary} ${big}`}><Pencil className="w-4 h-4" /> {missing.some(m => /billing address/i.test(m)) ? 'Add billing address' : 'Edit order'}</button>}
+      </>
+      if (missing.length) after = <p className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-3 py-2">Before it can be built: {missing.join('; ')}.</p>
+    } else if (stage === 'payment') {
+      title = 'Waiting on payment'
+      sub = <>Emailed {sentDays === 0 ? 'today' : `${sentDays} day${sentDays === 1 ? '' : 's'} ago`} to {billing?.contactEmail || 'the contact'}. It turns Paid on its own once they pay.{sentDays >= 3 ? ' It has been 3 days, so send a nudge.' : ''}</>
+      buttons = <>
+        {billing?.invoiceUrl && <button onClick={inv.copyPayLink} className={`${btnSecondary} ${big}`}><Copy className="w-4 h-4" /> Copy payment link</button>}
+        {inv.can && billing?.invoiceUrl && <button onClick={inv.send} disabled={inv.busy !== null} className={`${btnGhost} ${big}`}><Send className="w-4 h-4" /> {inv.sendArmed ? `Click again: Shopify emails ${billing?.contactEmail}` : 'Email it again'}</button>}
+      </>
+    } else if (stage === 'runners') {
+      title = `Collecting runners · ${runners.length} of ${b.quantity}`
+      sub = dueNext ? <>{several ? `${dueNext.raceName}: ` : ''}{dueNext.entered} of {dueNext.quantity} in, names due <span className="font-semibold text-off-black">{fmtDate(dueNext.namesDue)}</span>. They add runners from their link, or you add them here.</>
+        : runners.length >= (b.quantity || 0) ? 'Every print has a runner. Research starts once each race has been run.' : 'They add runners from their link, or you add them here.'
+      buttons = <>
+        <button onClick={() => copyText(intakeLink, 'Runner list link copied')} className={`${btnPrimary} ${big}`}><Copy className="w-4 h-4" /> Copy runner list link</button>
+        <button onClick={() => copyText(runnerLink, 'Runner self-serve link copied')} className={`${btnSecondary} ${big}`} title="For their runners to fill in their own name and address"><Copy className="w-4 h-4" /> Copy runners' own link</button>
+        <button onClick={() => setIntakeOpen(true)} className={`${btnGhost} ${big}`}><Plus className="w-4 h-4" /> Add runners</button>
+      </>
+    } else if (stage === 'production') {
+      title = unresearched ? 'Look up their results' : pg.sent < runners.length ? 'Review, approve and send' : 'Waiting on the last runners'
+      sub = unresearched ? `${unresearched} runner${unresearched === 1 ? '' : 's'} not looked up yet. Research finds each finish time; then open each runner to approve their print.`
+        : `${pg.sent} of ${runners.length} sent to Artelo. Open a runner to approve their print; an approved print goes straight to production.`
+      if (unresearched) buttons = <button onClick={researchAll} disabled={!canResearch || researching} className={`${btnPrimary} ${big}`} title={!r.scraper.ok ? 'Scraper is not ready' : undefined}>{researching ? <Loader2 className="w-4 h-4 animate-spin" /> : <FlaskConical className="w-4 h-4" />} {researching ? 'Researching…' : `Research ${unresearched}`}</button>
+    } else {
+      title = 'Every print went to Artelo'
+      sub = b.submittedAt ? `Finished ${fmtDate(b.submittedAt)}.` : null
+    }
+    // A charity's step that goes with this part of the journey: its email, and a tick for the ones only a person knows.
+    const stepRow = cstep && (cstep.email || cstep.manual) && (
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-md bg-subtle-gray px-3 py-2.5">
+        <div className="min-w-0">
+          <div className="text-sm font-medium text-off-black">{cstep.key === 'send' ? 'Once Shopify has sent it, send the "what happens next" email' : cstep.key === 'paid' ? 'After 3 days without payment, send the reminder' : cstep.title}</div>
+          {cstep.detail && cstep.key !== 'paid' && <div className="text-xs text-off-black/55 mt-0.5">{cstep.detail}</div>}
+        </div>
+        <span className="inline-flex items-center gap-3 shrink-0">
+          {cstep.email && <EmailButtons email={cstep.email} label={cstep.emailLabel} />}
+          {cstep.manual && <button onClick={() => act({ action: 'step', key: cstep.key, done: true })} className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:underline"><CheckCircle2 className="w-3.5 h-3.5" /> Mark done</button>}
+        </span>
+      </div>
+    )
+    // Just emailed: the "what happens next" email goes from Gmail a minute later, so it stays here for a day.
+    const sendStep = stage === 'payment' && sentDays <= 1 ? charity?.steps.find(x => x.key === 'send') : null
+    const justSent = sendStep?.email && (
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-md bg-subtle-gray px-3 py-2.5">
+        <div className="text-sm font-medium text-off-black">Just sent it? Send the "what happens next" email from Gmail</div>
+        <EmailButtons email={sendStep.email} />
+      </div>
+    )
+    return (
+      <div className="bg-white border-2 border-[#4600D6]/25 rounded-lg p-4 md:p-5 space-y-3">
+        <div>
+          <div className="text-xs font-semibold text-[#4600D6]">Next</div>
+          <h2 className="text-xl font-bold text-off-black leading-tight tracking-tight mt-0.5">{title}</h2>
+          {sub && <p className="text-sm text-off-black/65 mt-1">{sub}</p>}
+        </div>
+        {after}
+        {buttons && <div className="flex flex-wrap gap-2">{buttons}</div>}
+        {justSent}
+        {stepRow}
+      </div>
+    )
+  })()
+
+  // The journey across the top, like the order form's steps.
+  const journey = (
+    <div className="flex gap-1.5" aria-label="Where this order is">
+      {JOURNEY.map((j, i) => (
+        <div key={j.key} className="flex-1 min-w-0" aria-current={j.key === stage ? 'step' : undefined}>
+          <div className={`h-1 rounded-full ${i < at ? 'bg-off-black' : i === at ? 'bg-[#4600D6]' : 'bg-border-gray'}`} />
+          <div className={`text-[11px] mt-1 truncate ${j.key === stage ? 'font-semibold text-off-black' : i < at ? 'text-off-black/60' : 'text-off-black/35'}`}>{j.label}</div>
+        </div>
+      ))}
+    </div>
+  )
+
+  const filesCard = billing?.printKind === 'cobranded' && !submitted && paidNow && (
+    <div className="bg-white border border-border-gray rounded-md p-4 space-y-1.5">
+      <h3 className="text-sm font-semibold text-off-black">Co-branded files</h3>
+      <p className="text-xs text-off-black/55">One Illustrator file per distance, built like a race template (same layers and artboards). The render worker checks each, then makes every runner's print from the file for the distance they ran.</p>
+      <ProductionFile order={billing} onChanged={load} />
+    </div>
+  )
+  const showRunners = stage === 'runners' || stage === 'production' || stage === 'done' || runners.length > 0 || intakeOpen
+  const shipsBy = paidNow && b.dueDate
+
   return (
     <div className="flex-1 min-h-0 overflow-y-auto pb-6">
       <div className="bg-white border border-border-gray rounded-md">
-      {/* Header, as on an order: back, the two statuses, the organization, who has it. */}
-      <div className="sticky top-0 z-30 px-4 md:px-6 py-3 md:py-4 bg-white/95 backdrop-blur border-b border-border-gray rounded-t-md flex flex-wrap items-center gap-2 md:gap-3">
-        <button onClick={onBack} title="Back to bulk orders" className="inline-flex items-center gap-1 -ml-1 px-1.5 py-1 text-off-black/60 hover:text-off-black hover:bg-off-black/5 rounded transition-colors">
-          <ChevronLeft className="w-4 h-4" /><span className="text-sm hidden md:inline">Bulk orders</span>
-        </button>
-        {pill({ label: STATUS_LABEL[b.status] || b.status, ...st }, b.status, STAGES.map(x => [x.key, STATUS_LABEL[x.key]]), v => update({ status: v }), 'Production status')}
-        {pill(pay, b.paymentStatus || 'not_sent', [['not_sent', 'Invoice not sent'], ['sent', 'Invoice sent'], ['paid', 'Paid']], v => act({ action: 'payment', status: v }, 'Payment updated'), 'Invoice and payment. Shopify updates it on its own.')}
-        <h3 className="text-lg md:text-heading-md text-off-black leading-tight min-w-0 truncate">{b.partnerName}</h3>
-        {team.length > 0 && <span className="hidden md:inline"><AssigneePicker team={team} value={b.assigneeId} meId={meId} onChange={assigneeId => update({ assigneeId })} /></span>}
+      {/* Header, as on an order: back, the organization, its two statuses, who has it. */}
+      <div className="sticky top-0 z-30 px-4 md:px-6 pt-3 md:pt-4 pb-3 bg-white/95 backdrop-blur border-b border-border-gray rounded-t-md space-y-3">
+        <div className="flex flex-wrap items-center gap-2 md:gap-3">
+          <button onClick={onBack} title="Back to bulk orders" className="inline-flex items-center gap-1 -ml-1 px-1.5 py-1 text-off-black/60 hover:text-off-black hover:bg-off-black/5 rounded transition-colors">
+            <ChevronLeft className="w-4 h-4" /><span className="text-sm hidden md:inline">Bulk orders</span>
+          </button>
+          <h3 className="text-lg md:text-heading-md text-off-black leading-tight min-w-0 truncate">{b.partnerName}</h3>
+          {pill({ label: STATUS_LABEL[b.status] || b.status, ...st }, b.status, STAGES.map(x => [x.key, STATUS_LABEL[x.key]]), v => update({ status: v }), 'Production status')}
+          {pill(pay, payKey, [['not_sent', 'Invoice not sent'], ['sent', 'Invoice sent'], ['paid', 'Paid']], v => act({ action: 'payment', status: v }, 'Payment updated'), 'Invoice and payment. Shopify updates it on its own.')}
+          {team.length > 0 && <span className="hidden md:inline ml-auto"><AssigneePicker team={team} value={b.assigneeId} meId={meId} onChange={assigneeId => update({ assigneeId })} /></span>}
+        </div>
+        {journey}
       </div>
 
-      <div className="p-4 md:p-6 flex flex-col md:grid md:grid-cols-[minmax(0,1fr)_340px] md:gap-6 md:items-start">
-      <aside className="order-2 md:order-none md:col-start-2 md:row-start-1 md:sticky md:top-20 space-y-4 mt-6 md:mt-0">
-        {/* What is being made, and when it ships. */}
+      <div className="p-4 md:p-6 flex flex-col md:grid md:grid-cols-[minmax(0,1fr)_320px] md:gap-6 md:items-start">
+      <aside className="order-2 md:order-none md:col-start-2 md:row-start-1 md:sticky md:top-32 space-y-4 mt-6 md:mt-0">
+        {/* What is being made, who for, and the invoice in one line. */}
         <div className="bg-subtle-gray border border-border-gray rounded-md p-3">
           <div className="text-[10px] font-semibold text-off-black/40 uppercase tracking-wider mb-0.5">Order Details</div>
           <h3 className="text-lg font-bold text-off-black leading-tight">
             {several ? raceTitle : <>{b.raceName}{' '}<span className="inline-flex items-center px-2 py-0.5 border rounded text-xs font-semibold align-middle bg-white border-border-gray text-off-black">{b.raceYear}</span></>}
           </h3>
-          <div className="text-xs text-off-black/55 mt-0.5 font-mono">{b.number}</div>
+          <div className="text-xs text-off-black/55 mt-0.5"><span className="font-mono">{b.number}</span>{b.partnerType ? ` · ${PARTNER_LABEL[b.partnerType]}` : ''}{billing?.tier ? ` · Tier ${billing.tier.tier}` : ''}</div>
           <div className="flex flex-wrap items-center gap-1.5 mt-2">
             {b.quantity ? <span className="inline-flex items-center px-2 py-1 bg-white border border-border-gray rounded text-xs font-semibold text-off-black">{b.quantity} prints</span> : null}
             <span className="inline-flex items-center px-2 py-1 bg-white border border-border-gray rounded text-xs font-semibold text-off-black">{b.productSize}</span>
             <span className="inline-flex items-center px-2 py-1 bg-white border border-border-gray rounded text-xs font-semibold text-off-black">{b.frameType}</span>
-            <span className="inline-flex items-center px-2 py-1 bg-white border border-border-gray rounded text-xs font-semibold text-off-black">{b.printKind === 'standard' ? 'Standard' : 'Co-branded'}</span>
-            {billing?.tier && <span className="inline-flex items-center px-2 py-1 bg-white border border-border-gray rounded text-xs font-semibold text-off-black">Tier {billing.tier.tier}</span>}
-            {b.partnerType && <span className="inline-flex items-center px-2 py-1 bg-white border border-border-gray rounded text-xs font-semibold text-off-black">{PARTNER_LABEL[b.partnerType]}</span>}
+            {b.printKind === 'cobranded' && <span className="inline-flex items-center px-2 py-1 rounded border text-xs font-semibold bg-[#4600D6]/10 text-[#4600D6] border-[#4600D6]/25">Co-branded</span>}
           </div>
-          {!several && b.events && <div className="text-xs text-off-black/60 mt-2">Events: {b.events}</div>}
-          <div className="mt-3 pt-2 border-t border-border-gray">
-            <div className="text-[11px] text-off-black/50">Fulfillment date</div>
-            <div className={`text-sm font-bold ${d !== null && d < 0 ? 'text-red-600' : d !== null && d <= 3 ? 'text-amber-700' : 'text-off-black'}`}>{b.dueDate ? fmtDate(b.dueDate) : 'Not set'}{d !== null && d < 0 ? ` · ${-d}d late` : ''}</div>
-            {b.raceDate && <div className="text-[11px] text-off-black/45">{several ? 'First race' : 'Race day'} {fmtDate(b.raceDate)}</div>}
+          <div className="mt-3 pt-2 border-t border-border-gray space-y-1 text-xs">
+            <div className="flex justify-between gap-2"><span className="text-off-black/50">Contact</span><span className="font-medium text-off-black truncate">{billing?.contactName || '—'}</span></div>
+            {billing?.contactEmail && <div className="flex justify-between gap-2"><span className="text-off-black/50">Email</span><button onClick={() => copyText(billing.contactEmail!, 'Email copied')} className="font-medium text-off-black truncate hover:text-[#4600D6]" title="Copy">{billing.contactEmail}</button></div>}
+            {shipsBy && <div className="flex justify-between gap-2"><span className="text-off-black/50">Ships by</span><span className={`font-semibold ${d !== null && d < 0 ? 'text-red-600' : d !== null && d <= 3 ? 'text-amber-700' : 'text-off-black'}`}>{fmtDate(b.dueDate)}{d !== null && d < 0 ? ` · ${-d}d late` : ''}</span></div>}
           </div>
+          {billing && inv.can && <InvoiceSummary order={billing} inv={inv} />}
+          {billing?.notes && <p className="text-xs text-off-black/60 whitespace-pre-wrap border-t border-border-gray pt-2 mt-3">{billing.notes}</p>}
         </div>
 
-        {/* The facts, read only. */}
+        {/* The facts that matter at this point. */}
         <div>
           <h4 className={label}>Tags</h4>
           <div className="flex flex-wrap items-center gap-1.5">
-            <Chip tone={r.scraper.ok ? 'green' : 'red'} title={r.scraper.health ? `Probed ${fmtDate(r.scraper.health.checkedAt)}${r.scraper.health.detail ? `: ${r.scraper.health.detail}` : ''}` : undefined}>
-              {!r.scraper.configured ? 'No scraper for this race' : !r.scraper.yearConfigured ? `Scraper: ${b.raceYear} not configured` : r.scraper.health?.status === 'not_run_yet' ? 'Scraper ready · race not run yet' : r.scraper.health ? `Scraper ${r.scraper.health.status}` : 'Scraper ready'}
-            </Chip>
-            {b.partnerOrderId && <Chip tone={r.design.ok ? 'green' : 'amber'}>{r.design.ok ? 'Design approved' : `Design ${(r.design.status || 'not started').replace(/_/g, ' ')}`}</Chip>}
-            <Chip tone={r.runners.ok ? 'green' : r.runners.total ? 'amber' : 'gray'}>{r.runners.total ? `${r.runners.withAddress} of ${r.runners.total} with address` : 'No runners yet'}</Chip>
             {billing && <Chip tone="gray">{billing.shipping === 'organization' ? 'Ships to them' : 'Ships to each runner'}</Chip>}
+            {paidNow && (
+              <Chip tone={r.scraper.ok ? 'green' : 'red'} title={r.scraper.health ? `Probed ${fmtDate(r.scraper.health.checkedAt)}${r.scraper.health.detail ? `: ${r.scraper.health.detail}` : ''}` : undefined}>
+                {!r.scraper.configured ? 'No scraper for this race' : !r.scraper.yearConfigured ? `Scraper: ${b.raceYear} not configured` : r.scraper.health?.status === 'not_run_yet' ? 'Scraper ready · race not run yet' : r.scraper.health ? `Scraper ${r.scraper.health.status}` : 'Scraper ready'}
+              </Chip>
+            )}
+            {b.partnerOrderId && <Chip tone={r.design.ok ? 'green' : 'amber'}>{r.design.ok ? 'Design approved' : `Design ${(r.design.status || 'not started').replace(/_/g, ' ')}`}</Chip>}
+            {paidNow && r.runners.total > 0 && r.runners.withAddress < r.runners.total && billing?.shipping !== 'organization' && <Chip tone="amber">{r.runners.total - r.runners.withAddress} without an address</Chip>}
           </div>
         </div>
-
-        {billing && <InvoiceCard order={billing} onChanged={load} />}
 
         {refunds.state && <RefundsCard state={refunds.state} stripeInvoiceUrl={b.stripeInvoiceUrl} onChanged={s => { refunds.setState(s); load() }} />}
 
@@ -640,14 +751,19 @@ function BulkDetail({ id, onBack, onOpenRunner, refreshRunners, team, meId }: { 
           </div>
         )}
 
-        {/* Smaller things you can do to the order. */}
+        {/* Everything you can do to the order, as on a standard order. */}
         <div>
           <h4 className={label}>Actions</h4>
           <div className="flex flex-col items-stretch gap-1.5">
             {billing && <button onClick={() => setEditingOrder(true)} className={link}><Pencil className="w-3.5 h-3.5" /> Edit order</button>}
+            {inv.can && billing && !billing.paidAt && !billing.invoiceSentAt && billing.shopifyDraftId && <button onClick={inv.build} disabled={inv.busy !== null || missing.length > 0} className={link} title="Build it again from the order as it is now"><Receipt className="w-3.5 h-3.5" /> Update invoice {billing.shopifyDraftName || ''}</button>}
+            {inv.can && billing?.adminUrl && <a href={billing.adminUrl} target="_blank" rel="noopener noreferrer" className={link}><ExternalLink className="w-3.5 h-3.5" /> Open in Shopify</a>}
+            {billing?.invoiceUrl && !billing.paidAt && <button onClick={inv.copyPayLink} className={link}><Copy className="w-3.5 h-3.5" /> Copy payment link</button>}
+            {paidNow && !submitted && <button onClick={() => copyText(intakeLink, 'Runner list link copied')} className={link}><Copy className="w-3.5 h-3.5" /> Copy runner list link</button>}
+            {paidNow && !submitted && <button onClick={() => copyText(runnerLink, 'Runner self-serve link copied')} className={link}><Copy className="w-3.5 h-3.5" /> Copy runners' own link</button>}
             {!submitted && <button onClick={() => setIntakeOpen(o => !o)} className={link}><Plus className="w-3.5 h-3.5" /> Add runners</button>}
-            {fulfilling && (
-              <button onClick={researchAll} disabled={!canResearch || researching || allResearched} className={link} title={!r.paid ? 'Mark paid first' : !r.scraper.ok ? 'Scraper is not ready' : allResearched ? 'Everyone is researched' : 'Research every runner without results'}>
+            {fulfilling && runners.length > 0 && (
+              <button onClick={researchAll} disabled={!canResearch || researching || allResearched} className={link} title={!r.scraper.ok ? 'Scraper is not ready' : allResearched ? 'Everyone is researched' : 'Research every runner without results'}>
                 {researching ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FlaskConical className="w-3.5 h-3.5" />} Research all runners
               </button>
             )}
@@ -657,26 +773,20 @@ function BulkDetail({ id, onBack, onOpenRunner, refreshRunners, team, meId }: { 
         </div>
       </aside>
 
-      {/* The work, in the order the stage needs it. */}
+      {/* The work for this part of the journey, and nothing from later parts. */}
       <div className="order-1 md:order-none md:col-start-1 md:row-start-1 min-w-0 flex flex-col gap-4">
-        {billing?.printKind === 'cobranded' && !submitted && (
-          <div className="border border-border-gray rounded-md p-4 space-y-1.5">
-            <div className={label}>Co-branded production files</div>
-            <p className="text-[11px] text-off-black/50">One Illustrator file per distance, built like a race template (same layers and artboards). The render worker checks each, then makes every runner's print from the file for the distance they ran.</p>
-            <ProductionFile order={billing} onChanged={load} />
-          </div>
-        )}
-        {b.partnerType === 'charity' && billing && <CharitySteps order={b} billing={billing} intakeLink={intakeLink} runnerLink={runnerLink} onStep={(key, done) => act({ action: 'step', key, done })} />}
+        {next}
+        {(stage === 'production' || stage === 'done' || (stage === 'runners' && pg.sent + pg.queued > 0)) && arteloCard}
+        {filesCard}
         {(several || undecided > 0) && racesCard}
-        {/* Paid and still collecting names: send whoever is ready in batches meanwhile. */}
-        {collecting && <>{r.paid && runners.length > 0 && arteloCard}{intakeCard}{runnersCard}</>}
-        {fulfilling && <>{arteloCard}{productionCard}{runnersCard}{intakeCard}</>}
-        {submitted && <>{arteloCard}{productionCard}{runnersCard}</>}
+        {showRunners && runnersCard}
+        {(stage === 'runners' || stage === 'production') && intakeCard}
+        {charity && billing && <CharitySteps order={b} billing={billing} intakeLink={intakeLink} runnerLink={runnerLink} onStep={(key, done) => act({ action: 'step', key, done })} />}
       </div>
       </div>
       </div>
       {refundOpen && refunds.state && <RefundModal state={refunds.state} stripeInvoiceUrl={b.stripeInvoiceUrl} onClose={() => setRefundOpen(false)} onDone={s => { refunds.setState(s); setRefundOpen(false) }} />}
-      {editingOrder && billing && <OrderModal order={billing} onClose={() => setEditingOrder(false)} onCreated={() => { setEditingOrder(false); load() }} />}
+      {editingOrder && billing && <OrderModal order={billing} startAt={editingOrder === 'org' ? 'org' : undefined} onClose={() => setEditingOrder(false)} onCreated={() => { setEditingOrder(false); load() }} />}
     </div>
   )
 }
