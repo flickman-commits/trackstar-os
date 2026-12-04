@@ -31,6 +31,7 @@ import { UNTRUSTED_RULE } from './untrusted.js'
 import { UserError } from './errors.js'
 import { topicsText, isTopicSlug, topicDefault, plainTitle, TOPIC_GROUP } from './helpTopics.js'
 import { productionStatus } from '../orders/productionStatus.js'
+import { offersForPrompt } from './offers.js'
 
 export const TEAM_ANSWERS_SLUG = 'answers-from-the-team'
 
@@ -312,11 +313,12 @@ export async function askRequest(q, { threadId = null, previousId = null, actor 
     previousId ? prisma.supportQuestion.findFirst({ where: { id: String(previousId), askedById: actor?.id || null } }) : null,
   ])
   const searchText = `${previous ? `${previous.question} ` : ''}${q} ${facts?.search || ''}`
-  const [{ text: playbook }, cards, articles, cases] = await Promise.all([
+  const [{ text: playbook }, cards, articles, cases, offers] = await Promise.all([
     getPlaybook(),
     topicsText(),
     searchArticles(searchText, { limit: 5 }),
     similarCases(searchText, { limit: 4, excludeThreadId: threadId }),
+    offersForPrompt(),
   ])
   // The pinned articles (current policies and numbers) and the team's approved answers go with every question.
   const always = await prisma.supportArticle.findMany({ where: { OR: [{ pinned: true }, { slug: TEAM_ANSWERS_SLUG }] }, select: { slug: true, title: true, group: true, body: true } })
@@ -326,6 +328,7 @@ export async function askRequest(q, { threadId = null, previousId = null, actor 
     `PLAYBOOK CARDS:\n${cards}`,
     used.length ? `HELP ARTICLES:\n${used.map(a => `### ${a.title} [${sourceLabel(a)}]\n${clip(a.body, 5000)}`).join('\n\n')}` : 'HELP ARTICLES: none matched.',
     cases.length ? `PAST CASES:\n${casesBlock(cases)}` : 'PAST CASES: none matched.',
+    offers ? `OFFERS (live from the store; these win over any sale named elsewhere):\n${offers}` : '',
     facts ? `FACTS OF THE CONVERSATION THE REP HAS OPEN:\n${facts.text}` : 'The rep has no conversation open, so there are no order facts.',
     previous ? `EARLIER, THE REP ASKED:\n${previous.question}\nAND YOU ANSWERED:\n${clip(previous.answer, 2000)}\nThey are following up, so answer only what is new.` : '',
     `THE REP'S MESSAGE:\n${q}`,
@@ -410,16 +413,18 @@ export async function questionLog({ limit = 50 } = {}) {
  */
 export async function draftReference(text, { threadId = null } = {}) {
   try {
-    const [pinned, found, cases] = await Promise.all([
+    const [pinned, found, cases, offers] = await Promise.all([
       pinnedArticles(),
       searchArticles(text, { limit: 2 }),
       similarCases(text, { limit: 2, excludeThreadId: threadId }),
+      offersForPrompt(),
     ])
     const articles = found.filter(a => !pinned.some(p => p.slug === a.slug))
     const parts = []
     if (pinned.length) parts.push(`CURRENT POLICIES AND NUMBERS (pinned in Help; these win over anything older):\n${pinned.map(a => `### ${a.title}\n${clip(a.body, 4000)}`).join('\n\n')}`)
     // Artelo's policies say what Artelo covers for us, never what the customer is owed (and a reply never names Artelo).
     if (articles.length) parts.push(`HELP ARTICLES that may fit (the team's own guidance; ARTELO POLICY ones are what our printer covers for us, not a promise to the customer, and a reply never names Artelo):\n${articles.map(a => `### ${a.title} [${sourceLabel(a)}]\n${clip(a.body, 3000)}`).join('\n\n')}`)
+    if (offers) parts.push(`OFFERS (live from the store; mention one only when the customer asks about a sale, a code or a price):\n${offers}`)
     if (cases.length) parts.push(`PAST CASES like this one (how the team handled them; reference only, not this customer):\n${casesBlock(cases)}`)
     return parts.join('\n\n')
   } catch (err) {

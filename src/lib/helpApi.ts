@@ -17,6 +17,10 @@ export type AskAnswer = { id: string; headline: string; steps: string[]; reply: 
 /** A playbook card (server/domain/support/helpTopics.js): one kind of message, one screen. */
 export type Topic = { slug: string; title: string; body: string; steps: string[]; notes: string[]; replies: { label: string; text: string }[]; details: { slug: string; title: string }[] }
 export type Question = { id: string; askedByName: string; threadId: string | null; question: string; answer: string; sources: { articles?: { slug: string; title: string }[]; cases?: { id: string; summary: string }[]; covered?: boolean } | null; feedback: 'helpful' | 'wrong' | null; correction: string | null; review: 'pending' | 'approved' | 'dismissed' | null; createdAt: string }
+/** Support > Help > Offers (server/domain/support/offers.js): what is on the site now. */
+export type ShopifyOffer = { id: string | null; kind: 'automatic' | 'code'; title: string; summary: string; code?: string; usageLimit?: number | null; startsAt: string | null; endsAt: string | null }
+export type SiteOffer = { title: string; detail: string; startsOn: string | null; endsOn: string | null; state?: 'live' | 'upcoming' | 'ended' }
+export type Offers = { automatic: ShopifyOffer[]; codes: ShopifyOffer[]; upcoming: ShopifyOffer[]; email: { family: string; summary: string; lastsDays: number | null }[]; ended: ShopifyOffer[]; site: SiteOffer[]; checkedAt: string; shopifyError: string | null; isAdmin: boolean }
 export type CaseTag = { id: string; caseType: string | null; caseOutcome: string | null; caseSummary: string | null; caseCostCents: number | null; caseTaggedAt: string | null; caseTaggedBy: string | null }
 export type Choice = [string, string]
 
@@ -26,6 +30,8 @@ export const helpApi = {
   article: (slug: string) => request<{ article: Article }>(`/api/support/help?slug=${encodeURIComponent(slug)}`),
   search: (q: string) => request<{ results: { slug: string; title: string; group: string; excerpt: string }[] }>(`/api/support/help?search=${encodeURIComponent(q)}`),
   log: () => request<{ recent: Question[]; pending: Question[] }>('/api/support/help?log=1'),
+  offers: (fresh = false) => request<Offers>(`/api/support/help?offers=1${fresh ? '&fresh=1' : ''}`),
+  saveSiteOffers: (offers: SiteOffer[]) => post<Offers>({ action: 'site-offers', offers }),
   caseOf: (threadId: string) => request<{ case: CaseTag | null; types: Choice[]; outcomes: Choice[] }>(`/api/support/help?case=${encodeURIComponent(threadId)}`),
   ask: (question: string, opts: { threadId?: string | null; previousId?: string | null } = {}) => post<AskAnswer>({ action: 'ask', question, threadId: opts.threadId || null, previousId: opts.previousId || null }),
   helpful: (id: string) => post<{ question: Question }>({ action: 'feedback', id, helpful: true }),
