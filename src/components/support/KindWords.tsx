@@ -48,12 +48,20 @@ export function KindHeart({ messageId, text, kind, canRemove, onChange }: { mess
   )
 }
 
+/** Fisher-Yates: a copy of the list in a random order. */
+function shuffled<T>(list: T[]): T[] {
+  const out = [...list]
+  for (let i = out.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [out[i], out[j]] = [out[j], out[i]] }
+  return out
+}
+
 /** The strip across the top of Support. Hidden by the person who closes it (this browser), until they turn it back on. */
 export function KindStrip({ hidden, onHide, onOpen }: { hidden: boolean; onHide: () => void; onOpen: (threadId: string) => void }) {
   const [kind, setKind] = useState<KindWord[]>([])
   useEffect(() => {
     if (hidden) return
-    const load = () => { supportApi.kindWords().then(r => setKind(r.kind)).catch(() => {}) }
+    // A new order every load, so each visit starts on a different one and all of them get seen (Matt, 2026-12-04).
+    const load = () => { supportApi.kindWords().then(r => setKind(shuffled(r.kind))).catch(() => {}) }
     load()
     window.addEventListener(KIND_CHANGED, load)
     return () => window.removeEventListener(KIND_CHANGED, load)
