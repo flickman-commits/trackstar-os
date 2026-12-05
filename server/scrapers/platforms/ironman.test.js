@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { legTime, finishTime, legsOf } from './IronmanScraper.js'
-import { getCanonicalRaceName } from '../index.js'
+import { getCanonicalRaceName, triathlonTitleFor, hasScraperForRace } from '../index.js'
 import { pipelineFor } from '../../domain/orders/pipeline.js'
 
 test('times: legs zero-padded, finish as the page prints it, zero is none', () => {
@@ -50,6 +50,28 @@ test('race names: place plus 70.3 or not; never a guess', () => {
   // Not IRONMAN, and marathons in the same places, are untouched.
   assert.equal(getCanonicalRaceName('Chattanooga triathlon'), null)
   assert.equal(getCanonicalRaceName('Wisconsin Marathon'), null)
+})
+
+test('race names: every other IRONMAN race comes from the ironman.com catalog', () => {
+  assert.equal(getCanonicalRaceName('IRONMAN 70.3 Little Elm'), 'IRONMAN 70.3 Dallas-Little Elm')
+  assert.equal(getCanonicalRaceName('Ironman 70.3 Santa Cruz'), 'IRONMAN 70.3 Santa Cruz')
+  assert.equal(getCanonicalRaceName('Santa Cruz 70.3'), 'IRONMAN 70.3 Santa Cruz')
+  assert.equal(getCanonicalRaceName('Ironman 70.3 Hawaii'), 'IRONMAN 70.3 Hawai`i')
+  assert.equal(getCanonicalRaceName('Ironman 70.3 Malaga'), 'IRONMAN 70.3 Málaga')
+  assert.equal(getCanonicalRaceName('Ironman Texas'), 'IRONMAN Texas')
+  assert.equal(getCanonicalRaceName('Ironman 70.3 Texas'), 'IRONMAN 70.3 Texas')
+  // The longer place wins: Western Australia, not a plain Australia race.
+  assert.equal(getCanonicalRaceName('Ironman Western Australia'), 'IRONMAN Western Australia')
+  assert.equal(getCanonicalRaceName('Ironman Australia'), 'IRONMAN Australia')
+  // The catalog name itself round-trips, so research and the print title find it.
+  assert.equal(getCanonicalRaceName('IRONMAN 70.3 Dallas-Little Elm'), 'IRONMAN 70.3 Dallas-Little Elm')
+  assert.deepEqual(triathlonTitleFor('Ironman 70.3 Santa Cruz'), ['Ironman 70.3', 'Santa Cruz'])
+  assert.equal(hasScraperForRace('IRONMAN 70.3 Little Elm'), true)
+  // Hand configs still come first.
+  assert.equal(getCanonicalRaceName('Ironman 70.3 Eagleman'), 'IRONMAN 70.3 Eagleman')
+  // A place no IRONMAN race has, or no IRONMAN at all, is still no match.
+  assert.equal(getCanonicalRaceName('Ironman 70.3 Nowhere'), null)
+  assert.equal(getCanonicalRaceName('Santa Cruz Half Marathon'), null)
 })
 
 const tri = (research, extra = {}) => pipelineFor({

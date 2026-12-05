@@ -18,6 +18,10 @@
  *      provider can change; web search needs Anthropic). The server fetches
  *      that page itself and agentRules.checkRowOnPage decides. Only a pass is
  *      written; anything else is a note with the evidence.
+ *   4. Last resort, for a race with a scraper: the customer's photo. A bib
+ *      read off it (photoBib.js) is looked up in the results, and the row is
+ *      taken only when its name agrees with the order's runner (bib and name,
+ *      the rule for a typed bib). A row under another name is a suggestion.
  *
  * Every note is an order comment from "Research agent", so a person sees it
  * where they work, and the agent does not try the same order again for a
@@ -35,6 +39,7 @@ import { complete, canSearch, isLlmConfigured } from '../../lib/llm.js'
 import { recordAudit } from '../../../api/_lib/users.js'
 import { RESEARCH_REASONS, planFor, nameVariants, sameName, fold, isSeveralRunners, checkRowOnPage, notesDoubt, typedTime, sameClock } from './agentRules.js'
 import { KNOWN_YEAR } from '../orders/yearUnknown.js'
+import { readBibsFromPhoto } from './photoBib.js'
 
 export const AGENT_NAME = 'Research agent'
 const DAY = 24 * 60 * 60 * 1000
@@ -59,7 +64,7 @@ export async function researchQueue() {
     where: { trackstarOrderType: 'standard', status: { not: 'completed' }, ...KNOWN_YEAR },
     select: {
       id: true, orderNumber: true, parentOrderNumber: true, lineItemIndex: true, runnerName: true, runnerNameOverride: true,
-      raceName: true, raceNameOverride: true, raceYear: true, yearOverride: true, customerBib: true, hadNoTime: true,
+      raceName: true, raceNameOverride: true, raceYear: true, yearOverride: true, customerBib: true, hadNoTime: true, photoPath: true,
       runnerResearch: { orderBy: { createdAt: 'desc' }, take: 1, select: { id: true, researchStatus: true, source: true, researchNotes: true, resultsUrl: true, bibNumber: true, officialTime: true, officialPace: true, eventType: true, possibleMatches: true } },
       comments: { where: { authorName: AGENT_NAME }, orderBy: { createdAt: 'desc' }, take: 1, select: { createdAt: true, text: true } },
     },
@@ -80,6 +85,7 @@ export async function researchQueue() {
       ...e,
       hasScraper: e.race ? hasScraperForRace(e.race) : false,
       customerBib: o.customerBib || null,
+      photoPath: o.photoPath || null,
       research: r && {
         status: r.researchStatus, source: r.source, notes: r.researchNotes || null, resultsUrl: r.resultsUrl || null,
         bib: r.bibNumber || null, time: r.officialTime || null, pace: r.officialPace || null, eventType: r.eventType || null,
@@ -181,6 +187,46 @@ async function viaScraper(item, { dryRun }) {
   await saveSuggestions(item, found.map(({ searched: _s, ...m }) => m), dryRun)
   const list = found.map(f => `"${f.name}" (searched as ${f.searched})${f.bib ? `, bib ${f.bib}` : ''}${f.time ? `, ${f.time}` : ''}`).join('; ')
   return { outcome: 'suggested', text: `${item.runner} is not in the results under that name, but ${list} is. It is on the order as a suggestion: confirm it is the same person (ask the customer if unsure), then Accept.` }
+}
+
+/**
+ * Step 4: the bib on the customer's photo. Only after the name (and its other
+ * spellings) found nobody, and only for a race with a scraper, because the
+ * bib is looked up in the scraper's results, never taken from the photo alone.
+ */
+async function viaPhoto(item, { dryRun }) {
+  if (!item.photoPath || !item.hasScraper || !isLlmConfigured()) return null
+  const { researchService, bibNameAgrees, sameBib } = await import('../../services/ResearchService.js')
+  const { bibs } = await readBibsFromPhoto(item.photoPath)
+  if (!bibs.length) return null
+  const others = []
+  for (const bib of bibs) {
+    if (!(await raceBudget(item.race))) break
+    const r = await researchService.findRunner(item.race, item.year, item.runner, { bib }).catch(() => null)
+    const official = r?.officialName || r?.runnerName || r?.rawData?.name || null
+    if (r?.found && sameBib(r.bibNumber, bib) && r.officialTime && official && bibNameAgrees(item.runner, official)) {
+      // A bib row with no name to check is never taken: the rule is bib AND name.
+      if (dryRun) return { outcome: 'cleared', detail: `bib ${bib} read off the customer's photo: ${official}, ${r.officialTime}${r.officialPace ? `, ${r.officialPace}/mi` : ''}`, url: r.resultsUrl || null }
+      // Put the bib on the research row under this runner's name, so research
+      // itself (pace, legs, status) runs with it as the known bib.
+      const latest = await prisma.runnerResearch.findFirst({ where: { orderId: item.id }, orderBy: { createdAt: 'desc' }, select: { id: true } })
+      if (!latest) return null
+      await prisma.runnerResearch.update({ where: { id: latest.id }, data: { bibNumber: bib, runnerName: item.runner, researchStatus: 'not_found' } })
+      const res = await researchService.researchOrder(item.orderNumber, { force: true })
+      const row = res?.runnerResearch
+      if (row?.researchStatus === 'found' && sameBib(row.bibNumber, bib) && row.officialTime) {
+        await prisma.runnerResearch.update({ where: { id: row.id }, data: { researchNotes: `Bib ${bib} read off the customer's photo by the research agent; the official results list it as "${official}". ${row.researchNotes || ''}`.trim() } })
+        return { outcome: 'cleared', detail: `bib ${bib} read off the customer's photo: ${official}, ${row.officialTime}${row.officialPace ? `, ${row.officialPace}/mi` : ''}`, url: row.resultsUrl || null }
+      }
+      return { outcome: 'person', text: `Read bib ${bib} off the customer's photo and the results list it as "${official}", ${r.officialTime}, but research did not take it. Check it and enter it under Runner > Edit.` }
+    }
+    const row = (Array.isArray(r?.possibleMatches) ? r.possibleMatches : []).find(m => sameBib(m?.bib, bib))
+    if (row) others.push(row)
+  }
+  if (!others.length) return null
+  await saveSuggestions(item, others, dryRun)
+  const list = others.map(o => `bib ${o.bib} is "${o.name}"${o.time ? `, ${o.time}` : ''}`).join('; ')
+  return { outcome: 'suggested', text: `Read the bib off the customer's photo: in the ${item.race} ${item.year} results ${list}, not ${item.runner}, so it was not used. It is on the order as a suggestion: check the photo and the name (ask the customer if unsure), then Accept.` }
 }
 
 /** Put finishers on the newest research row as candidates, so the order shows them with Accept. */
@@ -335,6 +381,11 @@ export async function runResearchAgent({ limit = 15, dryRun = false, orderNumber
     try {
       res = plan.action === 'rerun' ? await viaScraper(item, { dryRun }) : { outcome: 'no_scraper_year' }
       if (res.outcome === 'no_scraper_year') res = await viaWeb(item, { dryRun })
+      // Nothing under the name: the bib on the customer's photo, if there is one.
+      if (res.outcome === 'person' && !res.quiet && plan.action === 'rerun') {
+        const fromPhoto = await viaPhoto(item, { dryRun }).catch(e => { console.warn(`[research-agent] ${item.orderNumber}: photo step: ${e.message}`); return null })
+        if (fromPhoto) res = fromPhoto
+      }
     } catch (e) {
       console.warn(`[research-agent] ${item.orderNumber}: ${e.message}`)
       res = { outcome: 'untouched', detail: 'the lookup threw an error' }

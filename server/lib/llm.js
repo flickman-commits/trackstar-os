@@ -195,6 +195,8 @@ export async function complete({
   maxSearches = 5,
   cacheSystem = false,
   timeoutMs = 120_000,
+  // Pictures sent with the prompt: [{ mediaType: 'image/jpeg', data: <base64> }].
+  images = [],
 }) {
   await requireConnection('claude')
   const provider = pickProvider()
@@ -220,7 +222,9 @@ export async function complete({
     usedModel = model || process.env.LLM_MODEL || DEFAULT_ANTHROPIC_MODEL
     const tools = webSearch ? [webSearchToolFor(usedModel, maxSearches)] : undefined
 
-    const messages = [{ role: 'user', content: userMessage }]
+    const messages = [{ role: 'user', content: images.length
+      ? [...images.map(im => ({ type: 'image', source: { type: 'base64', media_type: im.mediaType, data: im.data } })), { type: 'text', text: userMessage }]
+      : userMessage }]
     let response
     for (let attempt = 0; ; attempt++) {
       const params = {
@@ -287,7 +291,9 @@ export async function complete({
         temperature,
         messages: [
           { role: 'system', content: systemParts.join('\n') },
-          { role: 'user', content: userMessage },
+          { role: 'user', content: images.length
+            ? [...images.map(im => ({ type: 'image_url', image_url: { url: `data:${im.mediaType};base64,${im.data}` } })), { type: 'text', text: userMessage }]
+            : userMessage },
         ],
       }),
     })

@@ -121,6 +121,7 @@ import ironman703EaglemanConfig from './configs/ironman703Eagleman.js'
 import ironmanCanadaOttawaConfig from './configs/ironmanCanadaOttawa.js'
 import ironman703MallorcaConfig from './configs/ironman703Mallorca.js'
 import { normalizeRaceName } from './raceNameNormalization.js'
+import { CATALOG_CONFIGS, foldName } from './ironmanCatalog.js'
 import { applyOverride } from './scraperOverrides.js'
 
 /**
@@ -404,20 +405,35 @@ function findConfigByKeywords(normalizedName) {
 
 /**
  * An IRONMAN race from however the customer typed it: "Iron Man 70.3 Waco",
- * "Augusta 70.3 Ironman", "Ottawa Ironman". The name has to say IRONMAN and
- * name a place one config lists (ironman.places); "70.3" (or "half") picks the
- * 70.3, its absence the full IRONMAN. A full and a 70.3 at the same place
- * (Wisconsin, Chattanooga) are different races with different distances, so a
- * name that leaves the distance out is read as the full one only when that is
- * what it says; one place matching two configs of the same distance is no
- * match, and a person sets the race.
+ * "Augusta 70.3 Ironman", "Ottawa Ironman", "Santa Cruz 70.3". The name has to
+ * say IRONMAN or 70.3 and name a place a config lists (ironman.places); "70.3"
+ * (or "half") picks the 70.3, its absence the full IRONMAN. A full and a 70.3
+ * at the same place (Wisconsin, Chattanooga) are different races with
+ * different distances, so a name that leaves the distance out is read as the
+ * full one only when that is what it says.
+ *
+ * The hand configs are tried first, then every other race on ironman.com
+ * (ironmanCatalog.js). Among the races a name matches, the one whose place
+ * matched with the most letters wins ("Western Australia" over "Australia");
+ * two equally good matches are no match, and a person sets the race.
  */
 function findIronmanConfig(normalizedName) {
-  if (!/iron\s*man/.test(normalizedName)) return null
-  const half = /\b70\.3\b|\bhalf\b/.test(normalizedName)
-  const hits = ALL_CONFIGS.filter(c => c.platform === 'ironman' && Boolean(c.ironman?.half) === half
-    && (c.ironman?.places || []).some(p => hasWholeWord(normalizedName, p)))
-  return hits.length === 1 ? hits[0] : null
+  const name = foldName(normalizedName)
+  if (!/iron\s*man|\b70\.3\b/.test(name)) return null
+  const half = /\b70\.3\b|\bhalf\b/.test(name)
+  const best = configs => {
+    let top = 0, hits = []
+    for (const c of configs) {
+      if (c.platform !== 'ironman' || Boolean(c.ironman?.half) !== half) continue
+      const len = Math.max(0, ...(c.ironman?.places || []).map(p => foldName(p)).filter(p => hasWholeWord(name, p)).map(p => p.length))
+      if (!len) continue
+      if (len > top) { top = len; hits = [c] } else if (len === top) hits.push(c)
+    }
+    return hits.length === 1 ? hits[0] : hits.length ? false : null
+  }
+  const hand = best(ALL_CONFIGS)
+  if (hand !== null) return hand || null
+  return best(CATALOG_CONFIGS) || null
 }
 
 /**
